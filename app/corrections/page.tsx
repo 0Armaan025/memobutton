@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import Nav from "@/components/Nav";
 import { Card, EmptyState, StatusDot } from "@/components/ui";
 import { getAllObjects, saveCorrection, setObjectStatus, type StoredObject } from "@/lib/memory";
 import { buildCorrection, applyCorrection } from "@/lib/corrections";
@@ -40,14 +39,14 @@ export default function CorrectionsPage() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
-      <header className="mb-4 flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
-          <Wrench className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+    <>
+      <header className="mb-4 flex items-center gap-3 md:mb-6">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
+          <Wrench className="h-5 w-5 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
         </div>
         <div>
-          <h1 className="text-xl font-black tracking-tight">Correct &amp; teach</h1>
-          <p className="text-xs text-[var(--muted)]">Corrections apply to this object only — never generalize.</p>
+          <h1 className="text-xl font-black tracking-tight md:text-2xl">Correct &amp; teach</h1>
+          <p className="text-xs text-[var(--muted)] md:text-sm">Corrections apply to this object only — never generalize.</p>
         </div>
       </header>
 
@@ -57,7 +56,7 @@ export default function CorrectionsPage() {
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3 md:gap-3">
         {objects.length === 0 && (
           <EmptyState
             icon={Sparkles}
@@ -108,7 +107,6 @@ export default function CorrectionsPage() {
         ))}
       </div>
 
-      <Nav />
-    </main>
+    </>
   );
 }

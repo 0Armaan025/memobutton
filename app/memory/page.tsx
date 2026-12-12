@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Nav from "@/components/Nav";
 import { EmptyState, Pill, Skeleton as Skel, StatusDot } from "@/components/ui";
 import { getAllObjects, getObject, type StoredObject } from "@/lib/memory";
 import { searchMemories, honestNotFoundAnswer, type SearchableObject, type SearchResult } from "@/lib/search";
@@ -11,7 +10,7 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => void }) {
+function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack: () => void; onClose?: () => void }) {
   const [obj, setObj] = useState<StoredObject | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
 
@@ -40,7 +39,7 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
       </button>
 
       <header>
-        <h1 className="text-[1.75rem] font-black tracking-tight">{obj.name}</h1>
+        <h1 className="text-[1.75rem] font-black tracking-tight md:text-[2rem]">{obj.name}</h1>
         <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
           <Pill tone={obj.status === "VERIFIED" ? "good" : obj.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
             {obj.status === "VERIFIED" ? <ShieldCheck className="h-3.5 w-3.5" /> : <CircleAlert className="h-3.5 w-3.5" />}
@@ -95,6 +94,10 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
           </ul>
         </section>
       )}
+
+      {onClose && (
+        <button onClick={onClose} className="btn btn-secondary w-full">Close detail</button>
+      )}
     </div>
   );
 }
@@ -141,99 +144,109 @@ function MemoryContent() {
   const firstAnswer = resultIds[0]?.answer;
 
   return (
-    <div className="space-y-3">
-      {detailId ? (
-        <ObjectDetail objectId={detailId} onBack={() => router.push("/memory")} />
-      ) : (
-        <>
-          <header className="mb-1 flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
-              <Brain className="h-5 w-5 text-[var(--accent)]" aria-hidden />
-            </div>
-            <div>
-              <h1 className="text-xl font-black tracking-tight">Memory</h1>
-              <p className="text-xs text-[var(--muted)]">{objects.length} saved object{objects.length === 1 ? "" : "s"}</p>
-            </div>
-          </header>
+    <div className="space-y-4 md:space-y-5">
+      <header className="flex items-center gap-3">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
+          <Brain className="h-5 w-5 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
+        </div>
+        <div>
+          <h1 className="text-xl font-black tracking-tight md:text-2xl">Memory</h1>
+          <p className="text-xs text-[var(--muted)] md:text-sm">{objects.length} saved object{objects.length === 1 ? "" : "s"}</p>
+        </div>
+      </header>
 
-          <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 shadow-lg shadow-black/30 transition focus-within:border-[var(--accent)]">
-            <Search className="h-4 w-4 shrink-0 text-[var(--muted)]" aria-hidden />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Where is my blue bottle?"
-              className="w-full bg-transparent text-sm outline-none"
-              autoComplete="off"
-            />
-            {query && (
-              <button onClick={() => setQuery("")} className="text-xs text-[var(--muted)] hover:text-[var(--text)]" aria-label="Clear search">✕</button>
-            )}
-          </div>
+      {/* search */}
+      <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 shadow-lg shadow-black/30 transition focus-within:border-[var(--accent)]">
+        <Search className="h-4 w-4 shrink-0 text-[var(--muted)]" aria-hidden />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Where is my blue bottle?"
+          className="w-full bg-transparent text-sm outline-none md:text-base"
+          autoComplete="off"
+        />
+        {query && (
+          <button onClick={() => setQuery("")} className="text-xs text-[var(--muted)] hover:text-[var(--text)]" aria-label="Clear search">✕</button>
+        )}
+      </div>
 
-          {query.trim() && firstAnswer && (
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
-              <p className="text-sm font-semibold leading-relaxed">{firstAnswer}</p>
-              {resultIds[0] && (
-                <p className="mt-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">
-                  <Sparkles className="h-3 w-3" /> {resultIds[0].tag} · {Math.round(resultIds[0].confidence * 100)}% · {resultIds[0].status.replace("_", " ")}
-                </p>
-              )}
-            </div>
+      {query.trim() && firstAnswer && (
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
+          <p className="text-sm font-semibold leading-relaxed md:text-base">{firstAnswer}</p>
+          {resultIds[0] && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">
+              <Sparkles className="h-3 w-3" /> {resultIds[0].tag} · {Math.round(resultIds[0].confidence * 100)}% · {resultIds[0].status.replace("_", " ")}
+            </p>
           )}
-
-          {query.trim() && !firstAnswer && (
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
-              <p className="text-sm text-[var(--muted)]">{honestNotFoundAnswer(query)}</p>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            {loading && (
-              <div className="space-y-2"><Skel className="h-16" /><Skel className="h-16" /><Skel className="h-16" /></div>
-            )}
-            {!loading && displayed.length === 0 && !query.trim() && (
-              <EmptyState
-                icon={ScanSearch}
-                title="No memories yet"
-                message="Point the camera at your belongings — objects, scenes and relationships are saved automatically."
-                ctaLabel="Start live analysis"
-                onCta={() => router.push("/analysis")}
-              />
-            )}
-            {displayed.map((o) => (
-              <button key={o.objectId} onClick={() => router.push(`/memory?object=${o.objectId}`)} className="card card-hover block w-full p-3 text-left">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{o.name}</p>
-                    <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                      <MapPin className="h-3 w-3 shrink-0" /> <span className="truncate">{o.lastSeenScene}</span>
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1.5">
-                    <Pill tone={o.status === "VERIFIED" ? "good" : o.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
-                      {o.status === "VERIFIED" ? "✓ Verified" : o.status === "NEEDS VERIFICATION" ? "Needs check" : "Unidentified"}
-                    </Pill>
-                    <p className="flex items-center gap-1 text-[10px] text-[var(--muted-2)]">
-                      <Clock className="h-3 w-3" /> {formatTime(o.lastSeenTimestamp)}
-                    </p>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </>
+        </div>
       )}
+
+      {query.trim() && !firstAnswer && (
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
+          <p className="text-sm text-[var(--muted)]">{honestNotFoundAnswer(query)}</p>
+        </div>
+      )}
+
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-[1fr_1.1fr]">
+        {/* list column */}
+        <div className="space-y-2">
+          {loading && (
+            <div className="space-y-2"><Skel className="h-16" /><Skel className="h-16" /><Skel className="h-16" /></div>
+          )}
+          {!loading && displayed.length === 0 && !query.trim() && (
+            <EmptyState
+              icon={ScanSearch}
+              title="No memories yet"
+              message="Point the camera at your belongings — objects, scenes and relationships are saved automatically."
+              ctaLabel="Start live analysis"
+              onCta={() => router.push("/analysis")}
+            />
+          )}
+          {displayed.map((o) => (
+            <button key={o.objectId} onClick={() => router.push(`/memory?object=${o.objectId}`)} className="card card-hover block w-full p-3 text-left">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold md:text-base">{o.name}</p>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                    <MapPin className="h-3 w-3 shrink-0" /> <span className="truncate">{o.lastSeenScene}</span>
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <Pill tone={o.status === "VERIFIED" ? "good" : o.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
+                    {o.status === "VERIFIED" ? "✓ Verified" : o.status === "NEEDS VERIFICATION" ? "Needs check" : "Unidentified"}
+                  </Pill>
+                  <p className="flex items-center gap-1 text-[10px] text-[var(--muted-2)]">
+                    <Clock className="h-3 w-3" /> {formatTime(o.lastSeenTimestamp)}
+                  </p>
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* detail column (desktop) / full below (mobile) */}
+        {detailId ? (
+          <div className="md:sticky md:top-8 md:self-start">
+            <ObjectDetail objectId={detailId} onBack={() => router.push("/memory")} onClose={() => router.push("/memory")} />
+          </div>
+        ) : (
+          <div className="hidden md:block" aria-hidden>
+            <div className="empty-state flex flex-col items-center gap-3 h-full justify-center">
+              <ScanSearch className="h-10 w-10 text-[var(--muted-2)]" />
+              <p className="text-sm font-bold text-[var(--muted)]">Pick an object</p>
+              <p className="max-w-xs text-xs text-[var(--muted-2)]">Details, evidence image, timestamps and full history will appear here.</p>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 export default function MemoryPage() {
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
-      <Suspense fallback={<p className="text-sm text-[var(--muted)]">Loading…</p>}>
-        <MemoryContent />
-      </Suspense>
-      <Nav />
-    </main>
+    <Suspense fallback={<p className="text-sm text-[var(--muted)]">Loading…</p>}>
+      <MemoryContent />
+    </Suspense>
   );
 }

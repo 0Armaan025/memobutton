@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import Nav from "@/components/Nav";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled } from "@/lib/settings";
@@ -80,14 +79,14 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
-      <header className="mb-4 flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
-          <Settings className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+    <>
+      <header className="mb-4 flex items-center gap-3 md:mb-6">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
+          <Settings className="h-5 w-5 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
         </div>
         <div>
-          <h1 className="text-xl font-black tracking-tight">Settings</h1>
-          <p className="text-xs text-[var(--muted)]">Privacy-first · local-first</p>
+          <h1 className="text-xl font-black tracking-tight md:text-2xl">Settings</h1>
+          <p className="text-xs text-[var(--muted)] md:text-sm">Privacy-first · local-first</p>
         </div>
       </header>
 
@@ -97,8 +96,9 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* Nemotron AI vision */}
-      <Card className="mb-3 p-4">
+      {/* settings grid */}
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 md:gap-4">
+      <Card className="p-4 md:h-full">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-bold">
             <Sparkles className="h-4 w-4 text-[var(--accent)]" /> Nemotron AI vision
@@ -147,7 +147,7 @@ export default function SettingsPage() {
       </Card>
 
       {/* privacy */}
-      <Card className="mb-3 p-4">
+      <Card className="p-4 md:h-full">
         <h2 className="flex items-center gap-2 text-sm font-bold"><ShieldCheck className="h-4 w-4 text-[var(--accent)]" /> Privacy</h2>
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--muted)]">
           <li>· Camera frames are analyzed on-device by default (COCO-SSD — free, no keys).</li>
@@ -159,7 +159,7 @@ export default function SettingsPage() {
       </Card>
 
       {/* camera */}
-      <Card className="mb-3 p-4">
+      <Card className="p-4 md:h-full">
         <h2 className="flex items-center gap-2 text-sm font-bold"><Camera className="h-4 w-4 text-[var(--muted)]" /> Camera</h2>
         <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
           Live camera requires HTTPS or localhost on the phone. Camera errors are shown on-screen with a fix suggestion.
@@ -180,7 +180,7 @@ export default function SettingsPage() {
       </Card>
 
       {/* storage */}
-      <Card className="mb-3 p-4">
+      <Card className="p-4 md:h-full">
         <h2 className="text-sm font-bold">Storage</h2>
         <p className="mt-1 text-xs text-[var(--muted)]">{count === null ? "…" : `${count} object${count === 1 ? "" : "s"} stored`}</p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -203,7 +203,7 @@ export default function SettingsPage() {
       </Card>
 
       {/* honest scope */}
-      <Card className="p-4">
+      <Card className="p-4 md:col-span-2 lg:col-span-3 md:h-full">
         <h2 className="text-sm font-bold">Honest scope</h2>
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--muted)]">
           <li>· Local: COCO-SSD — common objects. Scene understanding is heuristic (dining/study/bedroom/living/shelf scenes).</li>
@@ -212,8 +212,8 @@ export default function SettingsPage() {
           <li>· Not a scientific instrument — a personal memory assistant prototype.</li>
         </ul>
       </Card>
+      </div>
 
-      <Nav />
-    </main>
+    </>
   );
 }

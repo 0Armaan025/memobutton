@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import RegisterSW from "@/components/RegisterSW";
+import Shell from "@/components/Shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,7 +31,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="icon" href="/icons/icon-192.png" />
         <link rel="apple-touch-icon" href="/icons/icon-192.png" />
       </head>
-      <body>{children}<RegisterSW /></body>
+      <body>
+        <Shell>{children}</Shell>
+        <RegisterSW />
+      </body>
     </html>
   );
 }
