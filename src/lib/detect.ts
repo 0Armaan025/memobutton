@@ -1,0 +1,75 @@
+// On-device object detection via TensorFlow.js COCO-SSD. Free, no keys.
+// Model is lazily loaded and cached; the detector is injectable for tests.
+
+import type { DetectedObject } from "./scene";
+
+export interface DetectOptions {
+  minConfidence?: number;
+}
+
+export interface DetectedObjectRaw {
+  label: string;
+  confidence: number;
+  bbox: [number, number, number, number]; // x,y,w,h
+}
+
+// Minimal interface so tests can inject a fake detector.
+export interface ObjectDetector {
+  detect(canvas: HTMLCanvasElement | ImageDataLike): Promise<DetectedObjectRaw[]>;
+}
+
+export interface ImageDataLike {
+  // A canvas-like object with the methods the detector needs.
+  getContext?(...args: any[]): any;
+  width?: number;
+  height?: number;
+}
+
+let modelPromise: Promise<any> | null = null;
+
+async function getModel() {
+  if (modelPromise) return modelPromise;
+  modelPromise = (async () => {
+    const tf = await import("@tensorflow/tfjs-core");
+    await import("@tensorflow/tfjs-backend-webgl"); // registers the webgl backend
+    await tf.ready();
+    const cocoSsd = await import("@tensorflow-models/coco-ssd");
+    return cocoSsd.load();
+  })();
+  return modelPromise;
+}
+
+const DEFAULT_MIN = 0.35;
+
+export async function detectObjects(
+  canvas: HTMLCanvasElement,
+  opts: DetectOptions = {},
+  detector?: ObjectDetector
+): Promise<{ objects: DetectedObject[]; status: "ready" | "loading" | "error"; error?: string }> {
+  const min = opts.minConfidence ?? DEFAULT_MIN;
+  try {
+    let raw: DetectedObjectRaw[];
+    if (detector) {
+      raw = await detector.detect(canvas);
+    } else {
+      const model = await getModel();
+      const results = await model.detect(canvas);
+      raw = results.map((r: any) => ({
+        label: r.class,
+        confidence: r.score,
+        bbox: [r.bbox[0], r.bbox[1], r.bbox[2], r.bbox[3]],
+      }));
+    }
+    const objects = raw
+      .filter((r) => r.confidence >= min)
+      .map((r) => ({
+        label: r.label.toLowerCase(),
+        confidence: r.confidence,
+        box: [r.bbox[0], r.bbox[1], r.bbox[2], r.bbox[3]] as [number, number, number, number],
+        area: r.bbox[2] * r.bbox[3],
+      }));
+    return { objects, status: "ready" };
+  } catch (err: any) {
+    return { objects: [], status: "error", error: err?.message ?? String(err) };
+  }
+}

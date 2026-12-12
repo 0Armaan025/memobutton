@@ -1,0 +1,86 @@
+# MEMOBUTTON
+
+AI-powered visual memory assistant — mobile-first PWA.
+
+MEMOBUTTON observes the world around you with your phone camera, identifies objects and scene arrangements, and remembers where everything was last seen. Ask questions in plain language — "Where is my blue bottle?" — and get the latest verified location with the supporting frame.
+
+**Everything runs on-device.** No accounts, no cloud, no keys, no telemetry. Camera frames never leave your device.
+
+## What it does (today)
+
+- **Live camera** — rear-facing by default, front/rear switch, pause/resume, individual frame capture, visible REC indicator, proper permission-error handling.
+- **Frame quality gating** — blur/sharpness analysis; blurry frames pause detailed analysis (never used as sole evidence).
+- **Object detection** — on-device TensorFlow.js (`@tensorflow-models/coco-ssd`, free, ~5MB first-load, no keys). Bounding-box overlay with honest confidence.
+- **Scene understanding** — honest heuristic labels over detected objects: dining area, study area, bedroom, living room, shelf/clutter area (never claims a "bookshelf" the model cannot see). Marked "heuristic" in the UI.
+- **Spatial relationships** — ON / INSIDE / BESIDE / AROUND / ABOVE / BELOW relationships derived from box geometry.
+- **Memory database** — per-object persistent identity, automatic location updates when an object is seen in a new scene, history preserved (never overwritten). Same-object same-location sightings update the timestamp without duplicating history.
+- **Natural-language search** — "where is my blue bottle?", "did I see my keys today?", "when did I last see my headphones?" — matched against object names, labels, scenes and synonyms. Honest "no reliable match" when nothing matches.
+- **Corrections** — rename/confirm objects; corrections apply to that object only, never generalize to similar-looking ones.
+- **Privacy** — local-only IndexedDB storage, export-to-JSON, delete-all, visible camera indicator. No audio, no uploads, no hidden recording.
+
+## What it does NOT do (honest limits)
+
+- **No bookshelf-vs-cupboard or decoration scene understanding.** COCO-SSD is object detection — it does not have bookshelf, decoration-arrangement or flower classes. The heuristic labels cover dining/study/bedroom/living/shelf scenes; anything else reads as "Home (indoor)".
+- **No wallets, keys, headphones, watches, laptops-as-belongings detection.** COCO classes are limited; unrecognized and weak detections are saved as UNIDENTIFIED with evidence, never invented.
+- **No wearable-camera hardware integration** — this is the website; the wearable component is a future product.
+- **No GPS or "current location" claims** — only last-seen locations, with timestamps.
+- **Personal learning is partial** — corrections are stored and applied per-object; there is no cross-session model retraining (by design).
+- **No 80–90% accuracy guarantee** — COCO-SSD + heuristics is a working prototype; accuracy is measured per-task, not claimed globally.
+
+## Quick start
+
+```bash
+npm install
+npm run dev          # http://localhost:3000 (works on localhost for camera access)
+```
+
+Production build (static export → any static host/PWA installer):
+
+```bash
+npm run build        # writes ./out
+npm start            # npx serve ./out
+```
+
+**Camera requires HTTPS or localhost** on the phone. For a real Android phone: host on any static-HTTPS host (GitHub Pages, Cloudflare Pages, netlify, your own HTTPS server) and open the URL in Chrome. Local dev on `http://localhost` works on the same machine.
+
+Install as PWA: open in Chrome → menu → "Add to Home screen".
+
+## Tests
+
+```bash
+npm test             # vitest — 39 unit tests (frames, detection, scene, relationships, identity, memory, search, corrections)
+npm run typecheck    # tsc --noEmit
+```
+
+## Architecture
+
+```
+camera → frame quality assessment → frame selection → COCO-SSD detection
+       → scene understanding (heuristic) + spatial relationships
+       → identity match (color signature + size + label + sharpness)
+       → memory database (IndexedDB — local-only)
+       → natural-language search over structured memories
+```
+
+| Layer | File |
+|---|---|
+| Camera engine | `src/lib/camera.ts` |
+| Frame quality | `src/lib/frames.ts` |
+| Detection (COCO-SSD) | `src/lib/detect.ts` |
+| Scene (heuristic) | `src/lib/scene.ts` |
+| Relationships | `src/lib/relationships.ts` |
+| Identity matching | `src/lib/identity.ts` |
+| Sighting pipeline | `src/lib/sightings.ts` |
+| Memory (IndexedDB) | `src/lib/memory.ts` |
+| Natural-language search | `src/lib/search.ts` |
+| Personal learning | `src/lib/corrections.ts` |
+| Observation loop | `src/lib/analysis.ts` |
+
+## Documentation
+
+- `docs/spec.md` — the user-provided PRD (verbatim)
+- `docs/superpowers/plans/2026-12-13-memobutton.md` — the implementation plan
+
+## Status
+
+Stage 1–5 implemented end-to-end (camera, detection, scene, memory, search). Stage 6 (personal learning) partially implemented. Stage 4 motion/tracking: frame-quality gating + identity matching across frames is in; IMU/optical-flow/multi-angle viewpoint tracking is not yet implemented.
