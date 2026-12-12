@@ -8,6 +8,10 @@ MEMOBUTTON observes the world around you with your phone camera, identifies obje
 
 ## What it does (today)
 
+**Two AI paths (free):**
+- **Local (default)** — TensorFlow.js COCO-SSD on-device: object detection, memory and scene understanding. Nothing leaves your phone.
+- **Nemotron AI vision (opt-in, NVIDIA free)** — Nemotron 3.5 Super VL 120B: richer scene understanding for ANY object (not just COCO classes), relationships and description at frame level. Opt-in via Settings → Nemotron AI vision. The user pastes their own free NVIDIA API key (build.nvidia.com → API keys), stored only on-device. Frames WILL be sent to NVIDIA's free API when enabled — local-only is the default. Rate-limited free tier: the app waits 4s between calls automatically and falls back to local detection on rate limits, errors or offline.
+
 - **Live camera** — rear-facing by default, front/rear switch, pause/resume, individual frame capture, visible REC indicator, proper permission-error handling.
 - **Frame quality gating** — blur/sharpness analysis; blurry frames pause detailed analysis (never used as sole evidence).
 - **Object detection** — on-device TensorFlow.js (`@tensorflow-models/coco-ssd`, free, ~5MB first-load, no keys). Bounding-box overlay with honest confidence.
@@ -41,7 +45,7 @@ npm run build        # writes ./out
 npm start            # npx serve ./out
 ```
 
-**Camera requires HTTPS or localhost** on the phone. For a real Android phone: host on any static-HTTPS host (GitHub Pages, Cloudflare Pages, netlify, your own HTTPS server) and open the URL in Chrome. Local dev on `http://localhost` works on the same machine.
+**Camera requires HTTPS or localhost** — on your phone: host on any static-HTTPS host (GitHub Pages, Cloudflare Pages, netlify, your own HTTPS server) and open the URL in Chrome. Local dev on `http://localhost` works on the same machine. on the phone. For a real Android phone: host on any static-HTTPS host (GitHub Pages, Cloudflare Pages, netlify, your own HTTPS server) and open the URL in Chrome. Local dev on `http://localhost` works on the same machine.
 
 Install as PWA: open in Chrome → menu → "Add to Home screen".
 
