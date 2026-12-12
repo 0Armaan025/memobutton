@@ -3,6 +3,11 @@
 
 export type FacingMode = "front" | "rear";
 
+/** Map our UI names to the values getUserMedia actually accepts. */
+export function toBrowserFacingMode(facing: FacingMode): "user" | "environment" {
+  return facing === "front" ? "user" : "environment";
+}
+
 export type CameraStatus = "idle" | "starting" | "active" | "paused" | "error";
 
 export interface CameraState {
@@ -48,23 +53,41 @@ export function attachVideo(el: HTMLVideoElement): void {
   video = el;
   if (stream) {
     el.srcObject = stream;
+    void el.play?.().catch(() => {});
   }
 }
 
 export async function startCamera(facing: FacingMode = "rear"): Promise<MediaStream> {
-  state.facing = facing;
   state.status = "starting";
   state.error = null;
   emit();
 
+  const mode = toBrowserFacingMode(facing);
+  const videoBase: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 } };
+
   try {
+    // "ideal" (not "exact") so phones without the requested camera still open
+    // a usable stream instead of failing outright.
     const constraints: MediaStreamConstraints = {
-      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { ...videoBase, facingMode: { ideal: mode } },
       audio: false,
     };
-    const next = await navigator.mediaDevices.getUserMedia(constraints);
+    let next: MediaStream;
+    try {
+      next = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch {
+      // last resort: some devices reject any facingMode constraint
+      next = await navigator.mediaDevices.getUserMedia({ video: videoBase, audio: false });
+    }
+
     stopStream();
     stream = next;
+
+    // Report the camera actually granted, not just what we asked for.
+    const track = next.getVideoTracks()[0];
+    const granted = track?.getSettings?.().facingMode;
+    state.facing = granted === "user" ? "front" : granted === "environment" ? "rear" : facing;
+
     state.status = "active";
     state.active = true;
     state.error = null;
@@ -136,6 +159,7 @@ export function captureFrame(maxW = 1280, maxH = 720): HTMLCanvasElement | null 
 function attachVideoToStream(): void {
   if (video && stream) {
     video.srcObject = stream;
+    void video.play?.().catch(() => {});
   }
 }
 
