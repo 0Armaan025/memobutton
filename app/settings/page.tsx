@@ -1,17 +1,45 @@
 "use client";
 import { useEffect, useState } from "react";
 import Nav from "@/components/Nav";
+import { Card, Pill, StatusDot } from "@/components/ui";
+import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
-import { Settings, ShieldCheck, Download, Trash2, RotateCw, Camera } from "lucide-react";
+import { Settings, ShieldCheck, Download, Trash2, RotateCw, Camera, Sparkles, KeyRound, Zap, CheckCircle2, AlertTriangle } from "lucide-react";
 
 export default function SettingsPage() {
   const [count, setCount] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  // Nemotron opt-in
+  const [nemotronOn, setNemotronOn] = useState(false);
+  const [keyInput, setKeyInput] = useState("");
+  const [keySaved, setKeySaved] = useState(false);
+  const [consentWarning, setConsentWarning] = useState(false);
+
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
+    setNemotronOn(isNemotronEnabled());
+    setKeyInput(getNemotronKey());
   }, []);
+
+  function toggleNemotron(on: boolean) {
+    setNemotronOn(on);
+    setNemotronEnabled(on);
+    setConsentWarning(false);
+    setMessage(on
+      ? "Nemotron AI vision on — camera frames will be sent to NVIDIA's free API (their free tier terms) when you use the Live tab."
+      : "Nemotron off — everything stays local.");
+    setTimeout(() => setMessage(null), 6000);
+  }
+
+  function saveKey() {
+    setNemotronKey(keyInput.trim());
+    setKeySaved(true);
+    setConsentWarning(false);
+    setMessage(keyInput.trim() ? "Key saved on this device — stored only in this browser." : "Key removed.");
+    setTimeout(() => setKeySaved(false), 3000);
+  }
 
   async function handleExport() {
     const json = await exportAll();
@@ -30,6 +58,7 @@ export default function SettingsPage() {
     setCount(0);
     setConfirmDelete(false);
     setMessage("All memories deleted.");
+    setTimeout(() => setMessage(null), 4000);
   }
 
   async function handleRefresh() {
@@ -38,64 +67,125 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-4">
+    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <header className="mb-4 flex items-center gap-3">
-        <Settings className="h-6 w-6 text-[var(--accent)]" aria-hidden />
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
+          <Settings className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+        </div>
         <div>
           <h1 className="text-xl font-black tracking-tight">Settings</h1>
-          <p className="text-xs text-[var(--muted)]">Privacy-first · local-only</p>
+          <p className="text-xs text-[var(--muted)]">Privacy-first · local-first</p>
         </div>
       </header>
 
-      <section className="card mb-3 p-4">
+      {message && (
+        <div className="mb-3 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">
+          {message}
+        </div>
+      )}
+
+      {/* Nemotron AI vision */}
+      <Card className="mb-3 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold">
+            <Sparkles className="h-4 w-4 text-[var(--accent)]" /> Nemotron AI vision
+          </h2>
+          <span className="flex items-center justify-center">
+            <label className="relative inline-flex cursor-pointer items-center" htmlFor="nemotron-toggle">
+              <input id="nemotron-toggle" type="checkbox" checked={nemotronOn} onChange={(e) => toggleNemotron(e.target.checked)} className="sr-only peer" />
+              <span className="h-6 w-11 rounded-full bg-[var(--panel-3)] border border-[var(--line)] transition-colors peer-checked:bg-[var(--accent)] peer-checked:border-[var(--accent)]" />
+              <span className="absolute left-1 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5" />
+            </label>
+          </span>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
+          Upload scene frames to NVIDIA&apos;s free Nemotron VL 120B API for richer scene understanding (any object, not just COCO classes).
+        </p>
+        <div className="mt-3 rounded-xl border border-amber-900/50 bg-amber-950/30 p-3">
+          <p className="flex items-start gap-2 text-xs leading-relaxed text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              When enabled, camera frames WILL be sent to NVIDIA&apos;s free API (frames you shoot, not your whole session). Your key is stored only in this browser. Disable anytime.
+            </span>
+          </p>
+        </div>
+
+        <div className="mt-3 flex gap-2">
+          <div className="relative flex-1">
+            <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+            <input
+              type="password"
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              placeholder="Paste your NVIDIA API key (nvapi-……)"
+              className="w-full rounded-xl border border-[var(--line)] bg-black/40 py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-[var(--accent)]"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <button onClick={saveKey} className="btn btn-secondary !px-3.5" aria-label="Save key">
+            {keySaved ? <CheckCircle2 className="h-4 w-4 text-[var(--accent)]" /> : "Save"}
+          </button>
+        </div>
+
+        <p className="mt-2 text-[10px] leading-relaxed text-[var(--muted-2)]">
+          Get a free key at build.nvidia.com → API keys. Local COCO-SSD continues as fallback if the key is missing, rate-limited or the network fails. Free tier is rate-limited — the app waits 4s between calls automatically.
+        </p>
+      </Card>
+
+      {/* privacy */}
+      <Card className="mb-3 p-4">
         <h2 className="flex items-center gap-2 text-sm font-bold"><ShieldCheck className="h-4 w-4 text-[var(--accent)]" /> Privacy</h2>
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--muted)]">
-          <li>· Camera frames are analyzed on-device and never uploaded.</li>
+          <li>· Camera frames are analyzed on-device by default (COCO-SSD — free, no keys).</li>
+          <li>· With Nemotron enabled, frames go to NVIDIA&apos;s free API — explicitly opt-in.</li>
           <li>· Memory stays in this browser&apos;s IndexedDB.</li>
           <li>· No audio recording. No telemetry. No accounts.</li>
           <li>· Clear consent is required before other people are recorded — pause before sharing space.</li>
         </ul>
-      </section>
+      </Card>
 
-      <section className="card mb-3 p-4">
+      {/* camera */}
+      <Card className="mb-3 p-4">
         <h2 className="flex items-center gap-2 text-sm font-bold"><Camera className="h-4 w-4 text-[var(--muted)]" /> Camera</h2>
         <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
           Live camera requires HTTPS or localhost on the phone. Camera errors are shown on-screen with a fix suggestion.
         </p>
-      </section>
+      </Card>
 
-      <section className="card mb-3 p-4">
+      {/* storage */}
+      <Card className="mb-3 p-4">
         <h2 className="text-sm font-bold">Storage</h2>
         <p className="mt-1 text-xs text-[var(--muted)]">{count === null ? "…" : `${count} object${count === 1 ? "" : "s"} stored`}</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button onClick={handleRefresh} className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs font-semibold">
+          <button onClick={handleRefresh} className="btn btn-secondary !px-3.5 text-xs">
             <RotateCw className="h-4 w-4" /> Refresh
           </button>
-          <button onClick={handleExport} className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs font-semibold">
+          <button onClick={handleExport} className="btn btn-secondary !px-3.5 text-xs">
             <Download className="h-4 w-4" /> Export JSON
           </button>
           {!confirmDelete ? (
-            <button onClick={() => setConfirmDelete(true)} className="flex items-center gap-2 rounded-xl border border-red-900/50 bg-red-950/40 px-4 py-2.5 text-xs font-semibold text-red-300">
+            <button onClick={() => setConfirmDelete(true)} className="btn btn-secondary !px-3.5 text-xs !text-red-300" style={{ borderColor: "rgba(248,113,113,0.3)" }}>
               <Trash2 className="h-4 w-4" /> Delete all
             </button>
           ) : (
-            <button onClick={handleDelete} className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white">
+            <button onClick={handleDelete} className="btn btn-danger !px-3.5 text-xs">
               <Trash2 className="h-4 w-4" /> Confirm delete
             </button>
           )}
         </div>
-        {message && <p className="mt-2 text-xs text-[var(--accent)]">{message}</p>}
-      </section>
+      </Card>
 
-      <section className="card p-4">
+      {/* honest scope */}
+      <Card className="p-4">
         <h2 className="text-sm font-bold">Honest scope</h2>
         <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--muted)]">
-          <li>· Detection: COCO-SSD (free, on-device). It knows common objects — not books, wallets, keys or headphones.</li>
-          <li>· Scene understanding is heuristic (dining/study/bedroom/living/shelf) — labels are honestly marked as heuristic.</li>
-          <li>· No cloud processing; no wearable-camera hardware integration yet.</li>
-          <li>· No GPS or "current location" claims — only last-seen locations.</li>
+          <li>· Local: COCO-SSD — common objects. Scene understanding is heuristic (dining/study/bedroom/living/shelf scenes).</li>
+          <li>· Nemotron AI vision (opt-in): richer scenes + any object, frame-level confidence.</li>
+          <li>· Memory is local, persistent and verifiable. No GPS, no &quot;current location&quot; claims.</li>
+          <li>· Not a scientific instrument — a personal memory assistant prototype.</li>
         </ul>
-      </section>
+      </Card>
 
       <Nav />
     </main>

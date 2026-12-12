@@ -1,18 +1,20 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { startCamera, stopCamera, pauseCamera, resumeCamera, attachVideo, onCameraState, type CameraState } from "@/lib/camera";
-import { startObservation, stopObservation, getLatestAnalysis, type AnalysisResult } from "@/lib/analysis";
+import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
 import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
 import Nav from "@/components/Nav";
 import CameraIndicator from "@/components/CameraIndicator";
-import { ScanEye, Play, Square, Activity, Camera as CameraIcon } from "lucide-react";
+import { EmptyState, Pill, StatusDot } from "@/components/ui";
+import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkles, Brain } from "lucide-react";
 
 export default function AnalysisPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [cam, setCam] = useState<CameraState>({ status: "idle", facing: "rear", resolution: null, fps: null, error: null, active: false });
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [observing, setObserving] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     const unsub = onCameraState(setCam);
@@ -24,18 +26,19 @@ export default function AnalysisPage() {
   }, []);
 
   useEffect(() => {
-    return () => {
-      stopObservation();
-    };
+    return () => { stopObservation(); };
   }, []);
 
   async function handleStart() {
+    setStarting(true);
     try {
       await startCamera("rear");
       startObservation((r) => setAnalysis(r));
       setObserving(true);
     } catch {
       // error surfaced through cam state
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -46,10 +49,8 @@ export default function AnalysisPage() {
   }
 
   function handlePause() {
-    if (observing) {
-      stopObservation();
-      setObserving(false);
-    }
+    stopObservation();
+    setObserving(false);
     pauseCamera();
   }
 
@@ -61,19 +62,28 @@ export default function AnalysisPage() {
 
   const isActive = cam.status === "active";
   const isPaused = cam.status === "paused";
+  const isCloud = analysis?.ai === "nemotron";
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-4">
+    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <CameraIndicator />
       <header className="mb-4 flex items-center gap-3">
-        <ScanEye className="h-6 w-6 text-[var(--accent)]" aria-hidden />
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
+          <ScanEye className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+        </div>
         <div>
           <h1 className="text-xl font-black tracking-tight">Live analysis</h1>
-          <p className="text-xs text-[var(--muted)]">Objects and scene — processed on-device</p>
+          <p className="text-xs text-[var(--muted)]">AI object + scene understanding</p>
+        </div>
+        <div className="ml-auto">
+          <Pill tone={isCloud ? "accent" : "neutral"}>
+            {isCloud ? <Sparkles className="h-3 w-3" /> : <Brain className="h-3 w-3" />}
+            {isCloud ? "Nemotron" : "Local"}
+          </Pill>
         </div>
       </header>
 
-      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black">
+      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50">
         <video
           ref={videoRef}
           autoPlay
@@ -83,60 +93,67 @@ export default function AnalysisPage() {
           style={{ transform: cam.facing === "front" ? "scaleX(-1)" : undefined }}
         />
         {observing && analysis && <Overlay objects={analysis.objects} frameRef={videoRef} />}
-        {!isActive && !isPaused && (
+
+        {!isActive && !isPaused && !starting && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-center px-6">
             <CameraIcon className="h-10 w-10 text-[var(--muted)]" aria-hidden />
-            <p className="text-sm text-[var(--muted)]">Camera is off</p>
-            {cam.error && <p className="text-xs text-red-300">{cam.error}</p>}
+            <p className="text-sm font-semibold text-[var(--text)]">Camera is off</p>
+            {cam.error && <p className="text-xs leading-relaxed text-red-300">{cam.error}</p>}
           </div>
         )}
         {isPaused && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-            <p className="rounded-full bg-black/70 px-4 py-2 text-xs font-semibold tracking-widest text-[var(--accent)]">PAUSED</p>
+            <span className="rounded-full bg-black/75 px-5 py-2 text-xs font-bold tracking-[0.3em] text-amber-300">PAUSED</span>
           </div>
         )}
-        <div className="absolute bottom-2 right-2 flex items-center gap-2 rounded-full bg-black/70 px-3 py-1 text-[10px] text-white">
-          <Activity className="h-3 w-3" />
-          {observing ? "Observing" : "Idle"}
+        {starting && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+            <Loader2 className="h-8 w-8 animate-spin text-[var(--accent)]" />
+          </div>
+        )}
+
+        <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 backdrop-blur">
+          <Activity className="h-3 w-3 text-[var(--accent)]" />
+          <span className="text-[10px] font-bold tracking-widest text-white">{observing ? "OBSERVING" : "IDLE"}</span>
         </div>
       </div>
 
       <div className="mt-3 flex gap-2">
-        {!observing && !isPaused && cam.status === "idle" && (
-          <button onClick={handleStart} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[#0b0d12]">
-            <Play className="h-4 w-4" /> Start analysis
+        {!observing && !isPaused && (
+          <button onClick={handleStart} disabled={starting} className="btn btn-primary flex-1">
+            {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            Start analysis
           </button>
         )}
         {observing && (
-          <button onClick={handleStop} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3 text-sm font-bold text-white">
+          <button onClick={handleStop} className="btn btn-secondary flex-1 !text-red-300" style={{ background: "rgba(248,113,113,0.1)", borderColor: "rgba(248,113,113,0.25)" }}>
             <Square className="h-4 w-4" /> Stop
           </button>
         )}
         {isPaused && (
-          <button onClick={handleResume} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500/90 px-4 py-3 text-sm font-bold text-[#0b0d12]">
+          <button onClick={handleResume} className="btn flex-1" style={{ background: "rgba(52,211,153,0.14)", color: "#34d399", borderColor: "rgba(52,211,153,0.3)" }}>
             <Play className="h-4 w-4" /> Resume
           </button>
         )}
         {!isPaused && !observing && cam.status === "active" && (
-          <button onClick={handlePause} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-amber-500/80 px-4 py-3 text-sm font-bold text-[#0b0d12]">
+          <button onClick={handlePause} className="btn flex-1" style={{ background: "rgba(251,191,36,0.12)", color: "#fbbf24", borderColor: "rgba(251,191,36,0.25)" }}>
             Pause observation
           </button>
         )}
       </div>
 
       {analysis?.status === "error" && (
-        <p className="mt-3 rounded-lg border border-red-900/50 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+        <p className="mt-3 rounded-xl border border-red-900/50 bg-red-950/40 px-4 py-2.5 text-xs text-red-300">
           Analysis error: {analysis.error ?? "unknown"} — memory still updates on sharp frames.
         </p>
       )}
-
       {analysis?.quality && !analysis.quality.sharp && (
-        <p className="mt-3 rounded-lg border border-amber-900/50 bg-amber-950/40 px-3 py-2 text-xs text-amber-300">
-          Frame too blurry — detection paused until the camera stabilizes.
+        <p className="mt-3 flex items-center gap-2 rounded-xl border border-amber-900/50 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-300">
+          <StatusDot tone="amber" /> Frame too blurry — detection paused until the camera stabilizes.
         </p>
       )}
 
-      {analysis && <div className="mt-3"><SceneCard scene={analysis.scene} relationships={analysis.relationships} /></div>}
+      {analysis && <div className="mt-3"><SceneCard scene={analysis.scene} relationships={analysis.relationships} ai={isCloud ? "nemotron" : "local"} description={analysis.description} /></div>}
 
       <Nav />
     </main>

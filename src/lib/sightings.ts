@@ -6,6 +6,26 @@ import type { DetectedObject } from "./scene";
 import type { SceneAnalysis } from "./scene";
 import { extractColorSignature, relativeArea, matchObject, type ObjectCandidate, type ColorSignature } from "./identity";
 import { getAllObjects, saveSighting, updateObject, newId, type Sighting, type StoredObject, type Status } from "./memory";
+import { canvasToJpegDataUri } from "./nemotron";
+
+function evidenceBlob(canvas: HTMLCanvasElement): Blob | null {
+  try {
+    const uri = canvasToJpegDataUri(canvas, 480, 360, 0.6);
+    if (!uri) return null;
+    try {
+    const [, meta] = uri.split(",");
+    const mime = (uri.match(/^data:([^;]+)/) || [])[1] ?? "image/jpeg";
+    const bin = atob(meta.split(";").pop() ?? "");
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime });
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
 
 export interface AnalysisInput {
   canvas: HTMLCanvasElement;
@@ -107,7 +127,7 @@ export async function processSighting(input: AnalysisInput): Promise<ProcessedSi
       confidence: o.confidence,
       timestamp: input.timestamp,
       sceneLabel: input.scene.label,
-      imageBlob: null,
+      imageBlob: evidenceBlob(input.canvas),
       relationships: input.relationships,
       signature: { color, relativeArea: relArea },
       heuristic: true,

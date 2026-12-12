@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Nav from "@/components/Nav";
+import { EmptyState, Pill, Skeleton as Skel, StatusDot } from "@/components/ui";
 import { getAllObjects, getObject, type StoredObject } from "@/lib/memory";
 import { searchMemories, honestNotFoundAnswer, type SearchableObject, type SearchResult } from "@/lib/search";
-import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch } from "lucide-react";
-import { Suspense } from "react";
+import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch, Sparkles } from "lucide-react";
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -40,13 +40,13 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
       </button>
 
       <header>
-        <h1 className="text-2xl font-black tracking-tight">{obj.name}</h1>
-        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-          <span className="chip">
+        <h1 className="text-[1.75rem] font-black tracking-tight">{obj.name}</h1>
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+          <Pill tone={obj.status === "VERIFIED" ? "good" : obj.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
             {obj.status === "VERIFIED" ? <ShieldCheck className="h-3.5 w-3.5" /> : <CircleAlert className="h-3.5 w-3.5" />}
             {obj.status.replace("_", " ")}
-          </span>
-          <span className="chip">{Math.round(obj.confidence * 100)}% confidence</span>
+          </Pill>
+          <Pill tone="neutral">{Math.round(obj.confidence * 100)}% confidence</Pill>
         </p>
       </header>
 
@@ -58,7 +58,7 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
       )}
 
       <section className="card p-4">
-        <p className="text-xs uppercase tracking-widest text-[var(--muted)]">Latest location</p>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Latest location</p>
         <p className="mt-1 flex items-center gap-1.5 text-base font-semibold"><MapPin className="h-4 w-4 text-[var(--accent)]" /> {obj.lastSeenScene}</p>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
           <Clock className="h-3.5 w-3.5" />
@@ -68,7 +68,7 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
 
       <section className="card p-4">
         <h2 className="mb-3 flex items-center gap-2 text-sm font-bold"><History className="h-4 w-4 text-[var(--muted)]" /> Sighting history</h2>
-        <ol className="space-y-2">
+        <ol className="space-y-2.5">
           {[...obj.history].reverse().slice(0, 10).map((s) => (
             <li key={s.id} className="border-l-2 border-[var(--line)] pl-3">
               <p className="text-sm font-semibold">{s.sceneLabel}</p>
@@ -83,12 +83,12 @@ function ObjectDetail({ objectId, onBack }: { objectId: string; onBack: () => vo
 
       {latest?.relationships && latest.relationships.length > 0 && (
         <section className="card p-4">
-          <p className="mb-2 text-xs uppercase tracking-widest text-[var(--muted)]">Latest relationships</p>
-          <ul className="space-y-1 text-sm">
+          <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Latest relationships</p>
+          <ul className="space-y-1.5 text-sm">
             {latest.relationships.slice(0, 6).map((r, i) => (
               <li key={i}>
                 <span className="text-[var(--accent)]">{r.subject}</span>
-                {" "}{r.predicate.toLowerCase()}{" "}
+                <span className="text-[var(--muted)]"> {r.predicate.toLowerCase()} </span>
                 <span className="text-[var(--accent)]">{r.object}</span>
               </li>
             ))}
@@ -146,31 +146,36 @@ function MemoryContent() {
         <ObjectDetail objectId={detailId} onBack={() => router.push("/memory")} />
       ) : (
         <>
-          <header className="mb-4 flex items-center gap-3">
-            <Brain className="h-6 w-6 text-[var(--accent)]" aria-hidden />
+          <header className="mb-1 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
+              <Brain className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+            </div>
             <div>
               <h1 className="text-xl font-black tracking-tight">Memory</h1>
               <p className="text-xs text-[var(--muted)]">{objects.length} saved object{objects.length === 1 ? "" : "s"}</p>
             </div>
           </header>
 
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5">
-            <Search className="h-4 w-4 text-[var(--muted)]" aria-hidden />
+          <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 shadow-lg shadow-black/30 transition focus-within:border-[var(--accent)]">
+            <Search className="h-4 w-4 shrink-0 text-[var(--muted)]" aria-hidden />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Where is my blue bottle?"
-              className="w-full bg-transparent text-sm outline-none placeholder:text-[var(--muted)]"
+              className="w-full bg-transparent text-sm outline-none"
               autoComplete="off"
             />
+            {query && (
+              <button onClick={() => setQuery("")} className="text-xs text-[var(--muted)] hover:text-[var(--text)]" aria-label="Clear search">✕</button>
+            )}
           </div>
 
           {query.trim() && firstAnswer && (
             <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
               <p className="text-sm font-semibold leading-relaxed">{firstAnswer}</p>
               {resultIds[0] && (
-                <p className="mt-1 text-[10px] uppercase tracking-widest text-[var(--muted)]">
-                  {resultIds[0].tag} · {Math.round(resultIds[0].confidence * 100)}% confidence · {resultIds[0].status.replace("_", " ")}
+                <p className="mt-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">
+                  <Sparkles className="h-3 w-3" /> {resultIds[0].tag} · {Math.round(resultIds[0].confidence * 100)}% · {resultIds[0].status.replace("_", " ")}
                 </p>
               )}
             </div>
@@ -183,28 +188,33 @@ function MemoryContent() {
           )}
 
           <div className="space-y-2">
-            {loading && <p className="text-sm text-[var(--muted)]">Loading…</p>}
+            {loading && (
+              <div className="space-y-2"><Skel className="h-16" /><Skel className="h-16" /><Skel className="h-16" /></div>
+            )}
             {!loading && displayed.length === 0 && !query.trim() && (
-              <p className="rounded-xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-                No memories yet. Start the camera on the Live tab to begin.
-              </p>
+              <EmptyState
+                icon={ScanSearch}
+                title="No memories yet"
+                message="Point the camera at your belongings — objects, scenes and relationships are saved automatically."
+                ctaLabel="Start live analysis"
+                onCta={() => router.push("/analysis")}
+              />
             )}
             {displayed.map((o) => (
-              <button key={o.objectId} onClick={() => router.push(`/memory?object=${o.objectId}`)} className="card block w-full p-3 text-left transition hover:border-[var(--accent)]">
+              <button key={o.objectId} onClick={() => router.push(`/memory?object=${o.objectId}`)} className="card card-hover block w-full p-3 text-left">
                 <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-bold">{o.name}</p>
-                    <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--muted)]">
-                      <MapPin className="h-3 w-3" /> {o.lastSeenScene}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{o.name}</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                      <MapPin className="h-3 w-3 shrink-0" /> <span className="truncate">{o.lastSeenScene}</span>
                     </p>
                   </div>
-                  <div className="text-right">
-                    <span className="chip">
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <Pill tone={o.status === "VERIFIED" ? "good" : o.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
                       {o.status === "VERIFIED" ? "✓ Verified" : o.status === "NEEDS VERIFICATION" ? "Needs check" : "Unidentified"}
-                    </span>
-                    <p className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[var(--muted)]">
-                      <Clock className="h-3 w-3" />
-                      {formatTime(o.lastSeenTimestamp)}
+                    </Pill>
+                    <p className="flex items-center gap-1 text-[10px] text-[var(--muted-2)]">
+                      <Clock className="h-3 w-3" /> {formatTime(o.lastSeenTimestamp)}
                     </p>
                   </div>
                 </div>
@@ -219,7 +229,7 @@ function MemoryContent() {
 
 export default function MemoryPage() {
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-4">
+    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <Suspense fallback={<p className="text-sm text-[var(--muted)]">Loading…</p>}>
         <MemoryContent />
       </Suspense>

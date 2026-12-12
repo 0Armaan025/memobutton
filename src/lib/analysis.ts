@@ -1,4 +1,4 @@
-// Observation loop — frames -> quality gate -> detection -> scene -> memory.
+// Observation loop — frames -> quality gate -> AI analysis -> memory.
 // Frames are never persisted; only extracted memories and short evidence blobs are stored.
 
 import { getCameraState, captureFrame } from "./camera";
@@ -7,6 +7,8 @@ import { detectObjects } from "./detect";
 import { classifyScene, type DetectedObject, type SceneAnalysis } from "./scene";
 import { deriveRelationships, type Relationship } from "./relationships";
 import { processSighting } from "./sightings";
+import { processCloudSighting } from "./cloudSightings";
+import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
@@ -17,6 +19,8 @@ export interface AnalysisResult {
   relationships: Relationship[];
   quality: FrameQuality | null;
   status: "ok" | "blurry" | "error";
+  ai: "nemotron" | "local";
+  description?: string;
   error?: string;
 }
 
@@ -28,6 +32,7 @@ let lastAnalyze = 0;
 
 const ANALYZE_INTERVAL = 900; // ms between detections
 const TICK_INTERVAL = 120;
+const CLOUD_INTERVAL = 4000; // ms between Nemotron calls (free tier is rate-limited)
 
 export function getLatestAnalysis(): AnalysisResult | null {
   return latest;
@@ -70,21 +75,17 @@ async function tick() {
           relationships: latest?.relationships ?? [],
           quality,
           status: quality.sharp ? "ok" : "blurry",
+          ai: latest?.ai ?? "local",
         };
         onResult?.(latest);
 
-        // run detection only on sharp frames, no more often than the interval allows
         const now = Date.now();
         if (quality.sharp && now - lastAnalyze >= ANALYZE_INTERVAL) {
           lastAnalyze = now;
-          // detection runs on a larger frame (better object estimates)
-          const big = captureFrame(1024, 576);
-          if (big) {
-            const result = await runAnalysis(big, quality, latest);
-            if (result) {
-              latest = result;
-              onResult?.(result);
-            }
+          const result = await runAnalysis(canvas, quality, latest);
+          if (result) {
+            latest = result;
+            onResult?.(result);
           }
         }
       }
@@ -95,10 +96,63 @@ async function tick() {
 }
 
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
+  // cloud path (opt-in, explicit consent)
+  if (isNemotronEnabled()) {
+    try {
+      const key = getNemotronKey();
+      const dataUri = canvasToJpegDataUri(canvas, 768, 576);
+      if (dataUri && key) {
+        const res = await analyzeWithNemotron(dataUri, key);
+        if (res.status === "ready" && res.data) {
+          const analysis = res.data;
+          const objects = analysis.objects.map((o) => ({
+            label: o.label,
+            confidence: o.confidence,
+            box: [0, 0, 0, 0] as [number, number, number, number], // boxes unknown; shown as scene context
+            area: 0,
+          }));
+          const relationships = analysis.relationships.map((r) => ({
+            subject: r.subject,
+            predicate: r.predicate as Relationship["predicate"],
+            object: r.object,
+            confidence: r.confidence,
+          }));
+          const scene: SceneAnalysis = {
+            label: analysis.scene.label,
+            confidence: analysis.scene.confidence,
+            heuristic: false,
+            details: analysis.scene.details,
+          };
+          const timestamp = Date.now();
+          const result: AnalysisResult = {
+            timestamp,
+            sharp: quality.sharp,
+            objects,
+            scene,
+            relationships,
+            quality,
+            status: "ok",
+            ai: "nemotron",
+            description: analysis.description,
+          };
+          // feed memory pipeline — cloud path
+          processCloudSighting(canvas, analysis, timestamp).catch(() => {});
+          return result;
+        }
+        // fall through to local on failure (rate limit, error, timeout)
+      }
+    } catch {
+      // fall through to local
+    }
+  }
+
+  // local fallback (COCO-SSD — free, on-device)
   try {
-    const { objects, status, error } = await detectObjects(canvas);
+    const big = captureFrame(1024, 576);
+    const target = big ?? canvas;
+    const { objects, status, error } = await detectObjects(target);
     if (status === "error" && !objects.length) {
-      return { ...previous, quality, status: "error", error };
+      return { ...previous, quality, status: "error", error, ai: "local" };
     }
     const scene = classifyScene(objects);
     const relationships = deriveRelationships(objects);
@@ -111,11 +165,11 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       relationships,
       quality,
       status: "ok",
+      ai: "local",
     };
 
-    // feed the memory pipeline (errors must not crash the loop)
     processSighting({
-      canvas,
+      canvas: target,
       objects,
       scene,
       timestamp: result.timestamp,
@@ -125,6 +179,6 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     return result;
   } catch (err: any) {
-    return { ...previous, quality, status: "error", error: err?.message ?? String(err) };
+    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local" };
   }
 }

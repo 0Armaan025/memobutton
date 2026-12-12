@@ -6,7 +6,7 @@ export default function Overlay({ objects, frameRef }: { objects: DetectedObject
   const h = frameRef?.current?.videoHeight || 720;
   return (
     <div className="pointer-events-none absolute inset-0">
-      {objects.map((o, i) => {
+      {objects.filter((o) => o.area > 0 && o.box[2] > 1 && o.box[3] > 1).map((o, i) => {
         const x = (o.box[0] / w) * 100;
         const y = (o.box[1] / h) * 100;
         const bw = (o.box[2] / w) * 100;

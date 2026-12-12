@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import Nav from "@/components/Nav";
+import { Card, EmptyState, StatusDot } from "@/components/ui";
 import { getAllObjects, saveCorrection, type StoredObject } from "@/lib/memory";
 import { buildCorrection, applyCorrection } from "@/lib/corrections";
-import { Wrench, Check, ShieldCheck, CircleAlert } from "lucide-react";
+import { Wrench, Check, ShieldCheck, CircleAlert, Sparkles } from "lucide-react";
 
 export default function CorrectionsPage() {
   const [objects, setObjects] = useState<StoredObject[]>([]);
@@ -34,9 +35,11 @@ export default function CorrectionsPage() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-4">
+    <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <header className="mb-4 flex items-center gap-3">
-        <Wrench className="h-6 w-6 text-[var(--accent)]" aria-hidden />
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
+          <Wrench className="h-5 w-5 text-[var(--accent)]" aria-hidden />
+        </div>
         <div>
           <h1 className="text-xl font-black tracking-tight">Correct &amp; teach</h1>
           <p className="text-xs text-[var(--muted)]">Corrections apply to this object only — never generalize.</p>
@@ -51,21 +54,26 @@ export default function CorrectionsPage() {
 
       <div className="space-y-2">
         {objects.length === 0 && (
-          <p className="rounded-xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-            Nothing to correct yet. Use the camera to build memory first.
-          </p>
+          <EmptyState
+            icon={Sparkles}
+            title="Nothing to correct yet"
+            message="Use the camera to build memory first — then confirm, rename or teach the system about your objects here."
+          />
         )}
         {objects.map((o) => (
-          <div key={o.objectId} className="card p-3">
+          <Card key={o.objectId} className="p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-bold">{o.name}</p>
-                <p className="mt-0.5 flex items-center gap-1 text-[10px] text-[var(--muted)]">
-                  {o.status === "VERIFIED" ? <ShieldCheck className="h-3 w-3" /> : <CircleAlert className="h-3 w-3" />}
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 truncate text-sm font-semibold">
+                  {o.status === "VERIFIED" ? <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" /> : <CircleAlert className="h-4 w-4 shrink-0 text-amber-300" />}
+                  {o.name}
+                </p>
+                <p className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
+                  <StatusDot tone={o.status === "VERIFIED" ? "green" : o.status === "NEEDS VERIFICATION" ? "amber" : "gray"} />
                   {o.status.replace("_", " ")} · {Math.round(o.confidence * 100)}% · last seen {o.lastSeenScene}
                 </p>
               </div>
-              <button onClick={() => startRename(o)} className="rounded-lg border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2 text-xs font-semibold">
+              <button onClick={() => startRename(o)} className="btn btn-secondary !px-3.5 !py-2 text-xs">
                 Rename
               </button>
             </div>
@@ -74,18 +82,16 @@ export default function CorrectionsPage() {
                 <input
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
-                  className="flex-1 rounded-lg border border-[var(--line)] bg-black/40 px-3 py-2 text-sm outline-none"
+                  className="flex-1 rounded-xl border border-[var(--line)] bg-black/40 px-3 py-2.5 text-sm outline-none transition focus:border-[var(--accent)]"
                   autoFocus
                 />
-                <button onClick={() => doRename(o)} className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-bold text-[#0b0d12]" aria-label="Save correction">
+                <button onClick={() => doRename(o)} className="btn btn-primary !px-3.5" aria-label="Save correction">
                   <Check className="h-4 w-4" />
                 </button>
-                <button onClick={() => setNameBusy(null)} className="rounded-lg border border-[var(--line)] px-3 py-2 text-xs text-[var(--muted)]">
-                  ✕
-                </button>
+                <button onClick={() => setNameBusy(null)} className="btn btn-ghost !px-3.5" aria-label="Cancel">✕</button>
               </div>
             )}
-          </div>
+          </Card>
         ))}
       </div>
 
