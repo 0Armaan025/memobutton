@@ -26,6 +26,11 @@ export interface ImageDataLike {
 }
 
 let modelPromise: Promise<any> | null = null;
+let modelName = "lite_mobilenet_v2";
+
+export function getModelName(): string {
+  return modelName;
+}
 
 async function getModel() {
   if (modelPromise) return modelPromise;
@@ -34,7 +39,16 @@ async function getModel() {
     await import("@tensorflow/tfjs-backend-webgl"); // registers the webgl backend
     await tf.ready();
     const cocoSsd = await import("@tensorflow-models/coco-ssd");
-    return cocoSsd.load();
+    try {
+      // Prefer the more accurate mobilenet_v2; fall back to the fast lite model
+      const model = await cocoSsd.load({ base: "mobilenet_v2" });
+      modelName = "mobilenet_v2";
+      return model;
+    } catch {
+      const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+      modelName = "lite_mobilenet_v2";
+      return model;
+    }
   })();
   return modelPromise;
 }

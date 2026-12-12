@@ -2,19 +2,34 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import CameraFeed from "@/components/CameraFeed";
+import ConsentGate from "@/components/ConsentGate";
 import CameraIndicator from "@/components/CameraIndicator";
 import Nav from "@/components/Nav";
-import SceneCard from "@/components/SceneCard";
 import { Skeleton as Skel, ConfidenceRing, EmptyState, StatusDot } from "@/components/ui";
 import { getLatestAnalysis } from "@/lib/analysis";
+import { getModelName } from "@/lib/detect";
 import { getAllObjects, type StoredObject } from "@/lib/memory";
-import { Brain, Search, ShieldCheck, History, Camera, Sparkles, ArrowRight } from "lucide-react";
+import { Brain, ShieldCheck, History, Camera, Sparkles, ArrowRight, Search, Sun } from "lucide-react";
 import type { AnalysisResult } from "@/lib/analysis";
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 5) return "Up late";
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function todayCount(objects: StoredObject[]): number {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  return objects.filter((o) => o.lastSeenTimestamp >= start.getTime()).length;
+}
 
 export default function Dashboard() {
   const [objects, setObjects] = useState<StoredObject[]>([]);
   const [loading, setLoading] = useState(true);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [now, setNow] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
@@ -23,28 +38,34 @@ export default function Dashboard() {
       .catch(() => setObjects([]))
       .finally(() => { if (!cancelled) setLoading(false); });
     const t = setInterval(() => setAnalysis(getLatestAnalysis()), 2000);
+    setNow(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
     return () => { cancelled = true; clearInterval(t); };
   }, []);
 
   const recent = objects.slice(0, 3);
   const verified = objects.filter((o) => o.status === "VERIFIED").length;
+  const today = todayCount(objects);
+  const tfModel = getModelName();
 
   return (
     <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <CameraIndicator />
 
-      <header className="mb-5 flex items-center justify-between">
+      <header className="mb-4 flex items-center justify-between">
         <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[var(--muted)]">{greeting()}</p>
           <h1 className="bg-gradient-to-r from-[#5eead4] via-[#a7f3d0] to-[#818cf8] bg-clip-text text-[1.75rem] font-black leading-none tracking-tight text-transparent">
             MEMOBUTTON
           </h1>
-          <p className="mt-1.5 text-xs font-medium text-[var(--muted)]">Visual memory assistant · on-device only</p>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+            <Sun className="h-3 w-3" /> {now || "—"} · on-device only
+          </p>
         </div>
         <span className="chip"><ShieldCheck className="h-3.5 w-3.5 text-[#34d399]" /> Local-only</span>
       </header>
 
       {/* live camera hero */}
-      <CameraFeed />
+      <ConsentGate><CameraFeed /></ConsentGate>
 
       {/* AI status */}
       <section className="card card-hover mt-4 p-4">
@@ -54,7 +75,7 @@ export default function Dashboard() {
           </h2>
           <span className="chip">
             <StatusDot tone={analysis?.ai === "nemotron" ? "accent" : "gray"} />
-            {analysis?.ai === "nemotron" ? "Nemotron AI vision" : "Local COCO-SSD"}
+            {analysis?.ai === "nemotron" ? "Nemotron AI vision" : `TensorFlow · ${tfModel.replace("_", " ")}`}
           </span>
         </div>
         {analysis ? (
@@ -63,7 +84,7 @@ export default function Dashboard() {
             <div className="min-w-0 flex-1">
               <p className="truncate text-base font-semibold">{analysis.scene.label}</p>
               <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                {analysis.objects.length > 0 ? analysis.objects.slice(0, 3).map((o) => o.label).join(" · ") : "No objects detected"}
+                {analysis.objects.length > 0 ? analysis.objects.slice(0, 4).map((o) => o.label).join(" · ") : "No objects detected"}
               </p>
               <p className="mt-1 text-[10px] text-[var(--muted-2)]">
                 {analysis.sharp ? "Sharpest frame this second" : "Frame too blurry — detection paused"}
@@ -97,14 +118,18 @@ export default function Dashboard() {
           />
         ) : (
           <>
-            <div className="mb-3 grid grid-cols-2 gap-2">
+            <div className="mb-3 grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
                 <p className="text-2xl font-black">{objects.length}</p>
-                <p className="text-[10px] uppercase tracking-widest text-[var(--muted)]">Objects</p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Objects</p>
               </div>
               <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
                 <p className="text-2xl font-black text-[var(--accent)]">{verified}</p>
-                <p className="text-[10px] uppercase tracking-widest text-[var(--muted)]">Verified</p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Verified</p>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
+                <p className="text-2xl font-black text-[var(--accent-2)]">{today}</p>
+                <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Today</p>
               </div>
             </div>
             <div className="space-y-2">
@@ -124,6 +149,15 @@ export default function Dashboard() {
           </>
         )}
       </section>
+
+      <Link href="/memory" className="card card-hover mt-4 flex items-center gap-3 p-4">
+        <Search className="h-5 w-5 text-[var(--accent)]" />
+        <div className="flex-1">
+          <p className="text-sm font-bold">Search your memory</p>
+          <p className="text-xs text-[var(--muted)]">&ldquo;Where is my blue bottle?&rdquo;</p>
+        </div>
+        <ArrowRight className="h-4 w-4 text-[var(--muted-2)]" />
+      </Link>
 
       <footer className="mt-5 flex items-center justify-center gap-2 text-center text-[10px] text-[var(--muted-2)]">
         <History className="h-3 w-3" />

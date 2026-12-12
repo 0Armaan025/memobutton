@@ -1,12 +1,20 @@
 "use client";
 import { useEffect, useState } from "react";
 import { onCameraState, type CameraState } from "@/lib/camera";
+import { isRecIndicatorEnabled } from "@/lib/settings";
 
 export default function CameraIndicator() {
   const [state, setState] = useState<CameraState>({
     status: "idle", facing: "rear", resolution: null, fps: null, error: null, active: false,
   });
-  useEffect(() => onCameraState(setState), []);
+  const [indicatorEnabled, setIndicatorEnabled] = useState(true);
+
+  useEffect(() => {
+    setIndicatorEnabled(isRecIndicatorEnabled());
+    return onCameraState(setState);
+  }, []);
+
+  if (!indicatorEnabled) return null;
   if (state.status !== "active" && state.status !== "paused") return null;
   const active = state.status === "active";
   return (

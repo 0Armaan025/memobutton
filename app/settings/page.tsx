@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import Nav from "@/components/Nav";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
+import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled } from "@/lib/settings";
+import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
 import { Settings, ShieldCheck, Download, Trash2, RotateCw, Camera, Sparkles, KeyRound, Zap, CheckCircle2, AlertTriangle } from "lucide-react";
 
@@ -15,18 +17,20 @@ export default function SettingsPage() {
   const [nemotronOn, setNemotronOn] = useState(false);
   const [keyInput, setKeyInput] = useState("");
   const [keySaved, setKeySaved] = useState(false);
-  const [consentWarning, setConsentWarning] = useState(false);
+  const [recIndicator, setRecIndicator] = useState(true);
+  const [autoObserve, setAutoObserve] = useState(false);
 
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
     setNemotronOn(isNemotronEnabled());
     setKeyInput(getNemotronKey());
+    setRecIndicator(isRecIndicatorEnabled());
+    setAutoObserve(isAutoObserveEnabled());
   }, []);
 
   function toggleNemotron(on: boolean) {
     setNemotronOn(on);
     setNemotronEnabled(on);
-    setConsentWarning(false);
     setMessage(on
       ? "Nemotron AI vision on — camera frames will be sent to NVIDIA's free API (their free tier terms) when you use the Live tab."
       : "Nemotron off — everything stays local.");
@@ -36,7 +40,6 @@ export default function SettingsPage() {
   function saveKey() {
     setNemotronKey(keyInput.trim());
     setKeySaved(true);
-    setConsentWarning(false);
     setMessage(keyInput.trim() ? "Key saved on this device — stored only in this browser." : "Key removed.");
     setTimeout(() => setKeySaved(false), 3000);
   }
@@ -64,6 +67,16 @@ export default function SettingsPage() {
   async function handleRefresh() {
     setCount(await getObjectCount().catch(() => 0));
     setMessage("Refreshed.");
+  }
+
+  function toggleRecIndicator(on: boolean) {
+    setRecIndicator(on); setRecIndicatorEnabled(on);
+  }
+
+  function toggleAutoObserve(on: boolean) {
+    setAutoObserve(on); setAutoObserveEnabled(on);
+    setMessage(on ? "Auto-observe on — the camera will start recording automatically on the Live tab (you can pause at any time). Watch the indicator." : "Auto-observe off.");
+    setTimeout(() => setMessage(null), 6000);
   }
 
   return (
@@ -151,6 +164,19 @@ export default function SettingsPage() {
         <p className="mt-2 text-xs leading-relaxed text-[var(--muted)]">
           Live camera requires HTTPS or localhost on the phone. Camera errors are shown on-screen with a fix suggestion.
         </p>
+        <div className="mt-3 space-y-2 border-t border-[var(--line)] pt-3">
+          <label className="flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
+            <span>Visible camera-active indicator</span>
+            <input type="checkbox" checked={recIndicator} onChange={(e) => toggleRecIndicator(e.target.checked)} className="h-5 w-5 accent-[#5eead4]" />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
+            <span>Auto-start observation on Live tab</span>
+            <input type="checkbox" checked={autoObserve} onChange={(e) => toggleAutoObserve(e.target.checked)} className="h-5 w-5 accent-[#5eead4]" />
+          </label>
+          <button onClick={() => { resetConsent(); setMessage("Consent reset — the app will ask again before the next camera start."); setTimeout(() => setMessage(null), 5000); }} className="btn btn-ghost !px-3 !py-2 text-[11px]">
+            Reset consent (ask again)
+          </button>
+        </div>
       </Card>
 
       {/* storage */}

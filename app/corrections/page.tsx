@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Nav from "@/components/Nav";
 import { Card, EmptyState, StatusDot } from "@/components/ui";
-import { getAllObjects, saveCorrection, type StoredObject } from "@/lib/memory";
+import { getAllObjects, saveCorrection, setObjectStatus, type StoredObject } from "@/lib/memory";
 import { buildCorrection, applyCorrection } from "@/lib/corrections";
 import { Wrench, Check, ShieldCheck, CircleAlert, Sparkles } from "lucide-react";
 
@@ -19,6 +19,11 @@ export default function CorrectionsPage() {
   function startRename(o: StoredObject) {
     setNameBusy(o.objectId);
     setNameInput(o.name);
+  }
+
+  async function setStatus(o: StoredObject, status: StoredObject["status"]) {
+    await setObjectStatus(o.objectId, status);
+    setObjects(objects.map((x) => (x.objectId === o.objectId ? { ...x, status, confidence: status === "VERIFIED" ? Math.max(x.confidence, 0.9) : x.confidence } : x)));
   }
 
   async function doRename(o: StoredObject) {
@@ -73,9 +78,17 @@ export default function CorrectionsPage() {
                   {o.status.replace("_", " ")} · {Math.round(o.confidence * 100)}% · last seen {o.lastSeenScene}
                 </p>
               </div>
-              <button onClick={() => startRename(o)} className="btn btn-secondary !px-3.5 !py-2 text-xs">
-                Rename
-              </button>
+              <div className="flex shrink-0 gap-1.5">
+                <button onClick={() => setStatus(o, "VERIFIED")} className="btn btn-primary !px-3 !py-2 !text-xs !h-9" aria-label={`Confirm ${o.name}`} title="Confirm this object is right">
+                  ✓ Verify
+                </button>
+                <button onClick={() => setStatus(o, "NEEDS VERIFICATION")} className="btn btn-secondary !px-3 !py-2 !text-xs !h-9" aria-label={`Mark ${o.name} uncertain`} title="Mark this object as uncertain">
+                  ? Check
+                </button>
+                <button onClick={() => startRename(o)} className="btn btn-secondary !px-3 !py-2 !text-xs !h-9">
+                  Rename
+                </button>
+              </div>
             </div>
             {nameBusy === o.objectId && (
               <div className="mt-2 flex gap-2">

@@ -6,8 +6,12 @@ import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
 import Nav from "@/components/Nav";
 import CameraIndicator from "@/components/CameraIndicator";
+import ConsentGate from "@/components/ConsentGate";
 import { EmptyState, Pill, StatusDot } from "@/components/ui";
 import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkles, Brain } from "lucide-react";
+import { getModelName } from "@/lib/detect";
+import { isAutoObserveEnabled } from "@/lib/settings";
+import { hasConsent } from "@/components/ConsentGate";
 
 export default function AnalysisPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -27,6 +31,14 @@ export default function AnalysisPage() {
 
   useEffect(() => {
     return () => { stopObservation(); };
+  }, []);
+
+  // auto-start observation if the user opted in (and consent is granted)
+  useEffect(() => {
+    if (isAutoObserveEnabled() && hasConsent() && !observing) {
+      handleStart();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleStart() {
@@ -63,10 +75,12 @@ export default function AnalysisPage() {
   const isActive = cam.status === "active";
   const isPaused = cam.status === "paused";
   const isCloud = analysis?.ai === "nemotron";
+  const tfModel = getModelName();
 
   return (
     <main className="mx-auto min-h-dvh max-w-lg px-4 pb-24 pt-5">
       <CameraIndicator />
+      <ConsentGate>
       <header className="mb-4 flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
           <ScanEye className="h-5 w-5 text-[var(--accent)]" aria-hidden />
@@ -78,7 +92,7 @@ export default function AnalysisPage() {
         <div className="ml-auto">
           <Pill tone={isCloud ? "accent" : "neutral"}>
             {isCloud ? <Sparkles className="h-3 w-3" /> : <Brain className="h-3 w-3" />}
-            {isCloud ? "Nemotron" : "Local"}
+            {isCloud ? "Nemotron AI" : `TensorFlow · ${tfModel.replace("_", " ")}`}
           </Pill>
         </div>
       </header>
@@ -154,6 +168,8 @@ export default function AnalysisPage() {
       )}
 
       {analysis && <div className="mt-3"><SceneCard scene={analysis.scene} relationships={analysis.relationships} ai={isCloud ? "nemotron" : "local"} description={analysis.description} /></div>}
+
+      </ConsentGate>
 
       <Nav />
     </main>

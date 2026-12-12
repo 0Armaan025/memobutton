@@ -205,6 +205,16 @@ export async function deleteAll(): Promise<void> {
   await storage.clear();
 }
 
+/** Set an object's verification status only (no rename). */
+export async function setObjectStatus(objectId: string, status: StoredObject["status"]): Promise<void> {
+  const obj = await storage.getObject(objectId);
+  if (!obj) return;
+  obj.status = status;
+  if (status === "VERIFIED") obj.confidence = Math.max(obj.confidence, 0.9);
+  obj.updatedAt = Date.now();
+  await storage.putObject(obj);
+}
+
 /** Update an existing object without creating a new sighting row. */
 export async function updateObject(obj: StoredObject): Promise<void> {
   await storage.putObject(obj);

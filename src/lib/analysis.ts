@@ -9,6 +9,7 @@ import { deriveRelationships, type Relationship } from "./relationships";
 import { processSighting } from "./sightings";
 import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
+import { stabilizeDetections, smoothDetections } from "./stabilize";
 import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
@@ -29,6 +30,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let onResult: ((r: AnalysisResult) => void) | null = null;
 let lastAnalyze = 0;
+let previousObjects: DetectedObject[] = [];
 
 const ANALYZE_INTERVAL = 900; // ms between detections
 const TICK_INTERVAL = 120;
@@ -154,13 +156,18 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     if (status === "error" && !objects.length) {
       return { ...previous, quality, status: "error", error, ai: "local" };
     }
-    const scene = classifyScene(objects);
-    const relationships = deriveRelationships(objects);
+    // stabilize across frames — kills jitter without a heavy tracker
+    const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
+    const stable = stabilizeDetections(smoothed);
+    previousObjects = stable;
+
+    const scene = classifyScene(stable);
+    const relationships = deriveRelationships(stable);
 
     const result: AnalysisResult = {
       timestamp: Date.now(),
       sharp: quality.sharp,
-      objects,
+      objects: stable,
       scene,
       relationships,
       quality,
@@ -170,7 +177,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     processSighting({
       canvas: target,
-      objects,
+      objects: stable,
       scene,
       timestamp: result.timestamp,
       frameSharp: quality.sharp,
