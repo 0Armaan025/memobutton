@@ -8,16 +8,22 @@ MEMOBUTTON observes the world around you with your phone camera, identifies obje
 
 ## What it does (today)
 
+**First-run consent gate:** MEMOBUTTON never observes until you explicitly acknowledge it — a clear, high-contrast consent sheet appears before the camera can start. Resettable in Settings.
+
 **Two AI paths (free):**
 - **Local (default)** — TensorFlow.js COCO-SSD on-device: object detection, memory and scene understanding. Nothing leaves your phone.
 - **Nemotron AI vision (opt-in, NVIDIA free)** — Nemotron 3.5 Super VL 120B: richer scene understanding for ANY object (not just COCO classes), relationships and description at frame level. Opt-in via Settings → Nemotron AI vision. The user pastes their own free NVIDIA API key (build.nvidia.com → API keys), stored only on-device. Frames WILL be sent to NVIDIA's free API when enabled — local-only is the default. Rate-limited free tier: the app waits 4s between calls automatically and falls back to local detection on rate limits, errors or offline.
 
 - **Live camera** — rear-facing by default, front/rear switch, pause/resume, individual frame capture, visible REC indicator, proper permission-error handling.
+- **First-run consent gate** — explicit acknowledgment before the camera may start; resettable any time.
+- **Visible camera-active indicator** — a persistent REC dot (toggleable in Settings).
+- **Auto-start observation** — optional setting (off by default) to start observation on the Live tab (requires consent + explicit opt-in).
 - **Frame quality gating** — blur/sharpness analysis; blurry frames pause detailed analysis (never used as sole evidence).
 - **Object detection** — on-device TensorFlow.js (`@tensorflow-models/coco-ssd`, free, ~5MB first-load, no keys). Bounding-box overlay with honest confidence.
 - **Scene understanding** — honest heuristic labels over detected objects: dining area, study area, bedroom, living room, shelf/clutter area (never claims a "bookshelf" the model cannot see). Marked "heuristic" in the UI.
 - **Spatial relationships** — ON / INSIDE / BESIDE / AROUND / ABOVE / BELOW relationships derived from box geometry.
 - **Memory database** — per-object persistent identity, automatic location updates when an object is seen in a new scene, history preserved (never overwritten). Same-object same-location sightings update the timestamp without duplicating history.
+- **Detection stabilization** — multi-frame dedupe/smoothing so objects don't jitter in the feed.
 - **Natural-language search** — "where is my blue bottle?", "did I see my keys today?", "when did I last see my headphones?" — matched against object names, labels, scenes and synonyms. Honest "no reliable match" when nothing matches.
 - **Corrections** — rename/confirm objects; corrections apply to that object only, never generalize to similar-looking ones.
 - **Privacy** — local-only IndexedDB storage, export-to-JSON, delete-all, visible camera indicator. No audio, no uploads, no hidden recording.
@@ -78,7 +84,7 @@ camera → frame quality assessment → frame selection → COCO-SSD detection
 | Memory (IndexedDB) | `src/lib/memory.ts` |
 | Natural-language search | `src/lib/search.ts` |
 | Personal learning | `src/lib/corrections.ts` |
-| Observation loop | `src/lib/analysis.ts` |
+| Observation loop | `src/lib/analysis.ts` + `src/lib/stabilize.ts` (multi-frame smoothing) |
 
 ## Documentation
 
