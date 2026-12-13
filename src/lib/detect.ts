@@ -53,7 +53,7 @@ async function getModel() {
   return modelPromise;
 }
 
-const DEFAULT_MIN = 0.35;
+const DEFAULT_MIN = 0.18;
 
 export async function detectObjects(
   canvas: HTMLCanvasElement,
@@ -67,7 +67,9 @@ export async function detectObjects(
       raw = await detector.detect(canvas);
     } else {
       const model = await getModel();
-      const results = await model.detect(canvas);
+      // COCO-SSD defaults to just 20 boxes above 0.5 — ask for low-score,
+      // high-count candidates and filter afterwards instead.
+      const results = await model.detect(canvas, 40, 0.1);
       raw = results.map((r: any) => ({
         label: r.class,
         confidence: r.score,
@@ -75,7 +77,9 @@ export async function detectObjects(
       }));
     }
     const objects = raw
-      .filter((r) => r.confidence >= min)
+      .filter((r) => Number.isFinite(r.confidence) && r.confidence >= min)
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, 40)
       .map((r) => ({
         label: r.label.toLowerCase(),
         confidence: r.confidence,

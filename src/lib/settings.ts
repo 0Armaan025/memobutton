@@ -48,9 +48,9 @@ export function unsuppressLabel(label: string): void {
 }
 
 // --- Minimum confidence ---
-const MIN_CONF_KEY = "memobutton:min-confidence";
+const MIN_CONF_KEY = "memobutton:min-confidence-v2";
 export function getMinConfidence(): number {
-  try { const v = Number(localStorage.getItem(MIN_CONF_KEY)); return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.35; } catch { return 0.35; }
+  try { const v = Number(localStorage.getItem(MIN_CONF_KEY)); return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.18; } catch { return 0.18; }
 }
 export function setMinConfidence(v: number): void {
   try { localStorage.setItem(MIN_CONF_KEY, String(Math.max(0, Math.min(1, v)))); } catch {}

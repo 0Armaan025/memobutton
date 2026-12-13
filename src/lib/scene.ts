@@ -6,6 +6,7 @@ export interface DetectedObject {
   confidence: number;
   box: [number, number, number, number]; // x,y,w,h
   area: number;
+  sources?: string[];
 }
 
 export interface SceneAnalysis {

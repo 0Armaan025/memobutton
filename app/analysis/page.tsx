@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { startCamera, stopCamera, pauseCamera, resumeCamera, attachVideo, onCameraState, type CameraState } from "@/lib/camera";
+import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, attachVideo, onCameraState, type CameraState } from "@/lib/camera";
 import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
 import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
@@ -20,6 +20,7 @@ export default function AnalysisPage() {
   const [observing, setObserving] = useState(false);
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
 
   useEffect(() => {
     const unsub = onCameraState(setCam);
@@ -42,10 +43,28 @@ export default function AnalysisPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // If the camera is already running (e.g. started on the dashboard), resume
+  // observation here instead of forcing a restart.
+  useEffect(() => {
+    if (cam.status === "active" && hasConsent() && !observing) {
+      startObservation((r) => setAnalysis(r));
+      setObserving(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cam.status]);
+
   async function handleStart() {
+    if (!hasConsent()) {
+      setNotice("Accept the consent above first, then press Start analysis.");
+      return;
+    }
+    setNotice(null);
     setStarting(true);
     try {
-      await startCamera("rear");
+      let savedMode: string | null = null;
+      try { savedMode = localStorage.getItem("memobutton:camera-mode"); } catch {}
+      if (savedMode === "front" || savedMode === "rear") await startCamera(savedMode);
+      else await startCameraAuto();
       startObservation((r) => setAnalysis(r));
       setObserving(true);
     } catch {
@@ -68,6 +87,10 @@ export default function AnalysisPage() {
   }
 
   function handleResume() {
+    if (!hasConsent()) {
+      setNotice("Accept the consent above first, then resume.");
+      return;
+    }
     resumeCamera();
     setObserving(true);
     startObservation((r) => setAnalysis(r));
@@ -76,26 +99,26 @@ export default function AnalysisPage() {
   const isActive = cam.status === "active";
   const isPaused = cam.status === "paused";
   const isCloud = analysis?.ai === "nemotron";
-  const isOwl = analysis?.ai === "owlvit" || analysis?.ai === "florence";
+  const isOwl = analysis?.ai === "owlvit" || analysis?.ai === "florence" || analysis?.ai === "ensemble";
   const tfModel = getModelName();
-  const drift = analysis?.motion?.viewpointDrift;
   const motion = analysis?.motion?.motion ?? 0;
+  const drift = motion >= 0.85;
 
   return (
     <ConsentGate>
       <CameraIndicator />
-      <header className="mb-4 flex items-center gap-3 md:mb-6">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
-          <ScanEye className="h-5 w-5 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
+      <header className="mb-4 flex flex-wrap items-center gap-3 md:mb-6">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
+          <ScanEye className="h-5 w-5 shrink-0 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
         </div>
-        <div>
-          <h1 className="text-xl font-black tracking-tight md:text-2xl">Live analysis</h1>
-          <p className="text-xs text-[var(--muted)] md:text-sm">AI object + scene understanding</p>
+        <div className="min-w-0">
+          <h1 className="truncate text-xl font-black tracking-tight md:text-2xl">Live analysis</h1>
+          <p className="truncate text-xs text-[var(--muted)] md:text-sm">AI object + scene understanding</p>
         </div>
         <div className="ml-auto">
-          <Pill tone={isCloud ? "accent" : "neutral"} className="text-[11px] md:text-xs">
+          <Pill tone={isCloud || isOwl ? "accent" : "neutral"} className="text-[11px] md:text-xs">
             {isCloud ? <Sparkles className="h-3 w-3" /> : <Brain className="h-3 w-3" />}
-            {isCloud ? "Nemotron AI" : `TensorFlow · ${tfModel.replace("_", " ")}`}
+            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
           </Pill>
         </div>
       </header>
@@ -103,13 +126,20 @@ export default function AnalysisPage() {
       <div className="grid gap-4 lg:gap-6 xl:grid-cols-[1.35fr_1fr]">
         {/* video + controls */}
         <div className="space-y-3">
-          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50">
+          <div
+            className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50"
+            style={{ aspectRatio: aspectRatio ?? "16 / 9" }}
+          >
             <video
               ref={videoRef}
               autoPlay
               playsInline
               muted
-              className="absolute inset-0 h-full w-full object-contain"
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) setAspectRatio(v.videoWidth / v.videoHeight);
+              }}
+              className="absolute inset-0 h-full w-full object-cover"
               style={{ transform: cam.facing === "front" ? "scaleX(-1)" : undefined }}
             />
             {observing && analysis && <Overlay objects={analysis.objects} frameW={analysis.frameW} frameH={analysis.frameH} />}
@@ -191,7 +221,7 @@ export default function AnalysisPage() {
             <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Motion</p>
             <div className="mt-3 flex items-end gap-1.5 h-16" aria-label={`Motion ${Math.round(motion * 100)}%`}>
               {Array.from({ length: 12 }).map((_, i) => {
-                const level = Math.min(1, Math.max(0.08, motion + (i % 3) * 0.12));
+                const level = Math.min(1, Math.max(0.08, motion * (0.72 + (i % 3) * 0.14)));
                 return <div key={i} className="flex-1 rounded-sm transition-all" style={{ height: `${Math.round(level * 100)}%`, background: level > 0.35 ? "#fbbf24" : "var(--accent)", opacity: level > 0.35 ? 1 : 0.75 }} />;
               })}
             </div>

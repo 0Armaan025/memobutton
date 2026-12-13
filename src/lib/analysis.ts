@@ -12,9 +12,9 @@ import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDat
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
-import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
+import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "./owlvit";
 import { combineDetections, type ModelDetections } from "./ensemble";
-import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
+import { analyzeWithFlorence, getFlorenceStatus, preloadFlorence } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
 
@@ -55,9 +55,13 @@ export function getLatestAnalysis(): AnalysisResult | null {
 }
 
 export function startObservation(cb: (r: AnalysisResult) => void): void {
+  onResult = cb; // always point the singleton loop at the newest mounted page
+  // Warm the heavy local models in the background so the ensemble improves
+  // itself over the first cycles; COCO-SSD answers immediately meanwhile.
+  if (getLocalEngine() === "ensemble" || getLocalEngine() === "owlvit") preloadOwlVit();
+  if (getLocalEngine() === "ensemble" || getLocalEngine() === "florence") preloadFlorence();
   if (running) return;
   running = true;
-  onResult = cb;
   scheduleNext();
 }
 
@@ -84,6 +88,7 @@ async function tick() {
       if (ctx) {
         const quality = assessFrame({ data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height });
         const motion = motionTracker.update({ data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height });
+        const engine = getLocalEngine();
 
         latest = {
           timestamp: Date.now(),
@@ -93,11 +98,11 @@ async function tick() {
           relationships: latest?.relationships ?? [],
           quality,
           status: quality.sharp ? "ok" : "blurry",
-          ai: latest?.ai ?? "local",
+          ai: latest?.ai ?? (engine === "coco" ? "local" : engine),
           engineLabel: latest?.engineLabel ?? "Loading…",
           busy: analyzing,
-          frameW: latest?.frameW ?? 0,
-          frameH: latest?.frameH ?? 0,
+          frameW: latest?.frameW ?? canvas.width,
+          frameH: latest?.frameH ?? canvas.height,
           motion,
           composites: latest?.composites ?? [],
         };
@@ -105,8 +110,11 @@ async function tick() {
 
         const now = Date.now();
         // Never stack model calls: heavy WASM inference blocks the UI thread.
-        const interval = getLocalEngine() === "ensemble" ? 10000 : ANALYZE_INTERVAL;
-        if (quality.sharp && !analyzing && now - lastAnalyze >= interval) {
+        // Blur still gates detection, but ordinary handheld movement no longer
+        // starves it — only violent motion pauses analysis.
+        const interval = getLocalEngine() === "ensemble" ? 3500 : ANALYZE_INTERVAL;
+        const usableMotion = motion.motion < 0.85;
+        if (quality.sharp && usableMotion && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
           analyzing = true;
           try {
@@ -137,22 +145,27 @@ function cleanObjects(objects: DetectedObject[]): DetectedObject[] {
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
   // ENSEMBLE — every available model, combined by agreement
   if (getLocalEngine() === "ensemble") {
+    // Ensemble models need detail: analyse a full-size frame, never the
+    // 320px quality-gate thumbnail.
+    const target = captureFrame(1024, 576) ?? canvas;
     const sources: ModelDetections[] = [];
     let description: string | undefined;
-    const coco = await detectObjects(canvas);
+    const coco = await detectObjects(target);
     if (coco.objects.length) sources.push({ engine: "COCO-SSD", objects: coco.objects });
+    preloadOwlVit();
     if (getOwlStatus() === "ready") {
-      const owl = await detectOpenVocabulary(canvas);
+      const owl = await detectOpenVocabulary(target, undefined, 0.05);
       if (owl.objects.length) sources.push({ engine: "OWL-ViT", objects: owl.objects });
     }
+    preloadFlorence();
     if (getFlorenceStatus() === "ready") {
-      const fl = await analyzeWithFlorence(canvas);
+      const fl = await analyzeWithFlorence(target);
       if (fl.objects.length) sources.push({ engine: "Florence-2", objects: fl.objects });
       if (fl.description) description = fl.description;
     }
     if (isNemotronEnabled()) {
       try {
-        const dataUri = canvasToJpegDataUri(canvas, 768, 576);
+        const dataUri = canvasToJpegDataUri(target, 768, 576);
         const key = getNemotronKey();
         if (dataUri && key) {
           const res = await analyzeWithNemotron(dataUri, key);
@@ -177,13 +190,15 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const result: AnalysisResult = {
       timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
       status: "ok", ai: "ensemble", busy: false,
-      engineLabel: `Ensemble · ${sources.length || 1} model${sources.length === 1 ? "" : "s"} (${sources.map((s) => s.engine).join(" + ") || "none ready"})`,
+      engineLabel: sources.length
+        ? `Ensemble · ${sources.length} model${sources.length === 1 ? "" : "s"} (${sources.map((s) => s.engine).join(" + ")})`
+        : "Ensemble · loading local models…",
       description,
-      frameW: canvas.width, frameH: canvas.height,
+      frameW: target.width, frameH: target.height,
       motion: null,
       composites: deriveComposites(stable, relationships),
     };
-    processSighting({ canvas, objects: stable, scene, timestamp, frameSharp: quality.sharp, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
+    processSighting({ canvas: target, objects: stable, scene, timestamp, frameSharp: quality.sharp, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
     return result;
   }
 
@@ -308,7 +323,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       quality,
       status: "ok", busy: false,
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
-      frameW: canvas.width, frameH: canvas.height,
+      frameW: target.width, frameH: target.height,
       objects: cleanObjects(stable),
       description: engineLabel.includes("Florence") ? florenceDescription : undefined,
       engineLabel,

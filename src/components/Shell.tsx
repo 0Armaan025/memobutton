@@ -50,13 +50,13 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       {/* ============ MAIN ============ */}
       <main className="lg:pl-64">
-        <div className="mx-auto w-full max-w-[1400px] px-3 pb-24 pt-4 sm:px-5 lg:px-8 lg:pb-10 lg:pt-8">
+        <div className="mx-auto w-full max-w-[1400px] px-3 pb-28 pt-4 sm:px-5 lg:px-8 lg:pb-10 lg:pt-8">
           {children}
         </div>
       </main>
 
       {/* ============ MOBILE BOTTOM NAV ============ */}
-      <nav className="sticky bottom-0 z-40 border-t border-[var(--line)] bg-[var(--panel)]/90 backdrop-blur-xl safe-bottom lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--line)] bg-[var(--panel)]/92 shadow-[0_-12px_32px_rgba(0,0,0,0.35)] backdrop-blur-xl safe-bottom lg:hidden">
         <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5 pb-2">
           {items.map(({ href, label, icon: Icon }) => {
             const active = path === href || (href !== "/" && path.startsWith(href));

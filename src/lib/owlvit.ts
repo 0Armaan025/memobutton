@@ -23,6 +23,7 @@ export const OPEN_VOCAB_LABELS: string[] = [
 ];
 
 let pipelinePromise: Promise<any> | null = null;
+let lastLoadAttempt = 0;
 export let owlStatus: OwlStatus = "idle";
 export let owlError: string | null = null;
 
@@ -31,6 +32,10 @@ export function getOwlError(): string | null { return owlError; }
 
 async function getPipeline() {
   if (pipelinePromise) return pipelinePromise;
+  if (owlStatus === "error" && Date.now() - lastLoadAttempt < 30_000) {
+    throw new Error(owlError ?? "OWL-ViT load recently failed; cooling down before retry.");
+  }
+  lastLoadAttempt = Date.now();
   owlStatus = "loading";
   owlError = null;
   pipelinePromise = (async () => {
@@ -49,6 +54,12 @@ async function getPipeline() {
     throw err;
   });
   return pipelinePromise;
+}
+
+/** Start downloading/loading the model in the background. Safe to call repeatedly. */
+export function preloadOwlVit(): void {
+  if (owlStatus === "ready" || owlStatus === "loading") return;
+  void getPipeline().catch(() => {});
 }
 
 export interface OwlRawResult { score: number; label: string; box: { xmin: number; ymin: number; xmax: number; ymax: number } }

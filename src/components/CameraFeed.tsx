@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, switchFacing, captureFrame, attachVideo, onCameraState, setCameraQuality, getCameraQuality, type CameraState, type FacingMode } from "@/lib/camera";
 import { Camera as CameraIcon, Pause, Play, SwitchCamera, Aperture, Loader2 } from "lucide-react";
 import { StatusDot } from "./ui";
+import Overlay from "./Overlay";
+import { hasConsent } from "./ConsentGate";
+import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
 
 export default function CameraFeed() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -11,6 +14,10 @@ export default function CameraFeed() {
   });
   const [captured, setCaptured] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const [consentWarning, setConsentWarning] = useState(false);
+  const lastShownRef = useRef(0);
   const [mode, setMode] = useState<"auto" | FacingMode>(() => {
     try { const v = localStorage.getItem("memobutton:camera-mode"); return v === "front" || v === "rear" ? v : "auto"; } catch { return "auto"; }
   });
@@ -27,7 +34,23 @@ export default function CameraFeed() {
     if (videoRef.current) attachVideo(videoRef.current);
     const q = getCameraQuality();
     if (q.width >= 1920) setCameraQuality(1920, 1080);
+    return () => stopObservation();
   }, []);
+
+  // Boxes on the dashboard too: observation follows the camera lifecycle.
+  useEffect(() => {
+    if (state.status === "active") {
+      startObservation((r) => {
+        const now = Date.now();
+        if (now - lastShownRef.current >= 700) {
+          lastShownRef.current = now;
+          setAnalysis(r);
+        }
+      });
+    } else if (state.status === "paused" || state.status === "idle" || state.status === "error") {
+      stopObservation();
+    }
+  }, [state.status]);
 
   function setCameraMode(next: "auto" | FacingMode) {
     setMode(next);
@@ -42,6 +65,11 @@ export default function CameraFeed() {
   }
 
   async function handleStart(facing?: "front" | "rear") {
+    if (!hasConsent()) {
+      setConsentWarning(true);
+      return;
+    }
+    setConsentWarning(false);
     setBusy(true);
     try {
       if (facing) await startCamera(facing);
@@ -58,6 +86,11 @@ export default function CameraFeed() {
   function handleResume() { resumeCamera(); }
 
   async function handleSwitch() {
+    if (!hasConsent()) {
+      setConsentWarning(true);
+      return;
+    }
+    setConsentWarning(false);
     setBusy(true);
     try {
       const next = state.facing === "rear" ? "front" : "rear";
@@ -85,15 +118,35 @@ export default function CameraFeed() {
 
   return (
     <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50">
-      <div className="relative aspect-[4/3] w-full">
+      <div
+        className="relative w-full"
+        style={{ aspectRatio: aspectRatio ?? "16 / 9" }}
+      >
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth > 0 && v.videoHeight > 0) setAspectRatio(v.videoWidth / v.videoHeight);
+          }}
           className="absolute inset-0 h-full w-full object-cover"
           style={{ transform: state.facing === "front" ? "scaleX(-1)" : undefined }}
         />
+        {(isActive || isPaused) && analysis && (
+          <Overlay objects={analysis.objects} frameW={analysis.frameW} frameH={analysis.frameH} />
+        )}
+        {isActive && analysis && (
+          <div className="absolute left-3 top-3 max-w-[72%] truncate rounded-full bg-black/70 px-3 py-1.5 text-[10px] font-bold tracking-wide text-white backdrop-blur">
+            {analysis.objects.length} objects · {analysis.busy ? "ANALYZING…" : analysis.engineLabel}
+          </div>
+        )}
+        {consentWarning && !isActive && (
+          <div className="absolute inset-x-3 bottom-3 rounded-xl border border-amber-900/60 bg-black/85 px-3 py-2 text-center text-xs font-semibold text-amber-200">
+            Accept the consent above first, then press Start camera.
+          </div>
+        )}
         {!isActive && !isPaused && !isStarting && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-center px-6">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">

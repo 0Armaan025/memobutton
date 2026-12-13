@@ -12,6 +12,8 @@ let status: FlorenceStatus = "idle";
 let error: string | null = null;
 let progress: FlorenceProgress | null = null;
 let modulesPromise: Promise<{ AutoProcessor: any; Florence2ForConditionalGeneration: any; RawImage: any }> | null = null;
+let loadPromise: Promise<boolean> | null = null;
+let lastLoadAttempt = 0;
 let processor: any = null;
 let model: any = null;
 
@@ -32,33 +34,47 @@ async function getModules() {
   return modulesPromise;
 }
 
-/** Explicit, cancellable-by-retry model load with progress. Call from a button. */
-export async function loadFlorence(onProgress?: ProgressFn): Promise<boolean> {
-  if (status === "ready") return true;
+/** Explicit model load with progress. Concurrent callers share one load. */
+export function loadFlorence(onProgress?: ProgressFn): Promise<boolean> {
+  if (status === "ready") return Promise.resolve(true);
+  if (loadPromise) return loadPromise;
+  lastLoadAttempt = Date.now();
   status = "loading";
   error = null;
   progress = null;
-  try {
-    const MODEL = "onnx-community/Florence-2-base-ft";
-    const cb = (p: any) => {
-      if (p?.status === "progress" && p.file) {
-        progress = { file: p.file, loaded: p.loaded ?? 0, total: p.total ?? 0, status: p.status, progress: p.progress };
-        onProgress?.(progress);
-      } else {
-        progress = { file: p?.file ?? "", loaded: p?.loaded ?? 0, total: p?.total ?? 0, status: p?.status ?? "init" };
-        onProgress?.(progress);
-      }
-    };
-    const { AutoProcessor, Florence2ForConditionalGeneration } = await getModules();
-    processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: cb });
-    model = await Florence2ForConditionalGeneration.from_pretrained(MODEL, { dtype: "q4", progress_callback: cb });
-    status = "ready";
-    return true;
-  } catch (err: any) {
-    status = "error";
-    error = err?.message ?? String(err);
-    return false;
-  }
+  loadPromise = (async () => {
+    try {
+      const MODEL = "onnx-community/Florence-2-base-ft";
+      const cb = (p: any) => {
+        if (p?.status === "progress" && p.file) {
+          progress = { file: p.file, loaded: p.loaded ?? 0, total: p.total ?? 0, status: p.status, progress: p.progress };
+          onProgress?.(progress);
+        } else {
+          progress = { file: p?.file ?? "", loaded: p?.loaded ?? 0, total: p?.total ?? 0, status: p?.status ?? "init" };
+          onProgress?.(progress);
+        }
+      };
+      const { AutoProcessor, Florence2ForConditionalGeneration } = await getModules();
+      processor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: cb });
+      model = await Florence2ForConditionalGeneration.from_pretrained(MODEL, { dtype: "q4", progress_callback: cb });
+      status = "ready";
+      return true;
+    } catch (err: any) {
+      status = "error";
+      error = err?.message ?? String(err);
+      return false;
+    } finally {
+      loadPromise = null;
+    }
+  })();
+  return loadPromise;
+}
+
+/** Start loading in the background without awaiting. Safe to call repeatedly. */
+export function preloadFlorence(): void {
+  if (status === "ready" || status === "loading") return;
+  if (status === "error" && Date.now() - lastLoadAttempt < 60_000) return;
+  void loadFlorence().catch(() => {});
 }
 
 // ---- pure result mapping (testable) ----
