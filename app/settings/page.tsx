@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
-import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled } from "@/lib/settings";
+import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, type LocalEngine } from "@/lib/settings";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
 import { Settings, ShieldCheck, Download, Trash2, RotateCw, Camera, Sparkles, KeyRound, Zap, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -18,6 +18,7 @@ export default function SettingsPage() {
   const [keySaved, setKeySaved] = useState(false);
   const [recIndicator, setRecIndicator] = useState(true);
   const [autoObserve, setAutoObserve] = useState(false);
+  const [localEngine, setEngine] = useState<LocalEngine>("coco");
 
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
@@ -25,6 +26,7 @@ export default function SettingsPage() {
     setKeyInput(getNemotronKey());
     setRecIndicator(isRecIndicatorEnabled());
     setAutoObserve(isAutoObserveEnabled());
+    setEngine(getLocalEngine());
   }, []);
 
   function toggleNemotron(on: boolean) {
@@ -95,6 +97,39 @@ export default function SettingsPage() {
           {message}
         </div>
       )}
+
+      {/* AI engine selection */}
+      <Card className="mb-3 p-4 md:col-span-2 lg:col-span-3">
+        <h2 className="flex items-center gap-2 text-sm font-bold"><Sparkles className="h-4 w-4 text-[var(--accent)]" /> Which AI is analyzing?</h2>
+        <p className="mt-1 text-xs text-[var(--muted)]">Choose the engine used on the Live tab. The active one is marked.</p>
+        <div className="mt-3 grid gap-2 md:grid-cols-3">
+          {([
+            { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest. 80 common classes. Runs instantly, offline, tiny download.", badge: "Fast · offline" },
+            { id: "owlvit", title: "OWL-ViT (open vocabulary)", desc: "Finds wallets, keys, headphones, books, shelves — anything you describe. Local, no key. First load ~184MB, then cached.", badge: "Best local detail" },
+            { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene + relationship reasoning and minute detail. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },
+          ] as const).map((e) => {
+            const active = e.id === "nemotron" ? nemotronOn : localEngine === e.id;
+            return (
+              <button
+                key={e.id}
+                onClick={() => {
+                  if (e.id === "nemotron") toggleNemotron(!nemotronOn);
+                  else { setEngine(e.id); setLocalEngine(e.id); }
+                }}
+                className={"rounded-xl border p-3 text-left transition " + (active ? "border-[var(--accent)] bg-[rgba(94,234,212,0.08)]" : "border-[var(--line)] bg-[var(--panel-2)] hover:border-[var(--line-strong)]")}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold">{e.title}</p>
+                  {active && <span className="chip !border-[var(--accent)] !text-[var(--accent)]">ACTIVE</span>}
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">{e.desc}</p>
+                <p className="mt-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--muted-2)]">{e.badge}</p>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-[10px] text-[var(--muted-2)]">If Nemotron is on, it takes priority. If it fails or is off, the selected local engine takes over automatically.</p>
+      </Card>
 
       {/* settings grid */}
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 md:gap-4">

@@ -15,10 +15,17 @@ export interface NemotronRelationship {
   confidence: number;
 }
 
+export interface NemotronComposite {
+  label: string;
+  evidence: string;
+  confidence: number;
+}
+
 export interface NemotronSceneAnalysis {
   objects: NemotronObject[];
   scene: { label: string; confidence: number; heuristic: boolean; details: string[] };
   relationships: NemotronRelationship[];
+  composites: NemotronComposite[];
   description: string;
 }
 
@@ -33,24 +40,35 @@ export interface NemotronResponse {
 const API_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 const MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 
-const PROMPT = `You are a visual memory assistant for a wearable-camera app. Analyze the image and return ONLY a single valid JSON object (no prose, no markdown fences) with exactly this shape:
+const PROMPT = `You are a meticulous visual memory assistant for a wearable camera. Analyze the image EXHAUSTIVELY and return ONLY valid JSON (no prose, no markdown fences):
 {
   "objects": [{"label": "...", "confidence": 0.0-1.0}],
-  "scene": {"label": "Dining area|Study area|Bedroom|Living room|Shelf / clutter area|Home (indoor)|Empty scene", "confidence": 0.0-1.0, "details": ["short evidence statements"]},
-  "relationships": [{"subject": "...", "predicate": "ON|INSIDE|BESIDE|ABOVE|BELOW|AROUND|NEAR", "object": "...", "confidence": 0.0-1.0}],
-  "description": "one short sentence"
+  "scene": {"label": "Dining area|Study area|Bedroom|Living room|Shelf / clutter area|Home (indoor)|Empty scene", "confidence": 0.0-1.0, "details": ["short evidence"]},
+  "relationships": [{"subject": "...", "predicate": "ON|UNDER|INSIDE|BESIDE|ABOVE|BELOW|ATTACHED TO|HANGING ON|NEAR|AROUND", "object": "...", "confidence": 0.0-1.0}],
+  "composites": [{"label": "...", "evidence": "...", "confidence": 0.0-1.0}],
+  "description": "one short, specific sentence"
 }
-Rules:
-- List every distinguishable object you can see with a rough confidence.
-- Do NOT invent objects — if unsure, label it "unidentified object".
-- The scene label must be one of the allowed values; pick the best match.
-- Relationships must be geometric facts you can see (bottle ON table, keys INSIDE drawer).
-- Confidence 0-1. Be honest: do not give 0.95 to guesses.`;
+
+RULES — follow exactly:
+1. List EVERY distinguishable object, however small: keys, wallet, phone, charger, cables, pens, bottles, cups, books, notebooks, clothes, shoes, watches, headphones, fruit, bowls, plates, chairs, pillows, bags, decorations. Do not stop at the obvious big objects. Include partially visible objects. If something is genuinely unrecognizable, use "unidentified object" — never guess.
+2. For EACH object add natural attributes into the label where useful: e.g. "blue water bottle", "black leather wallet", "white ceramic cup", "stack of books".
+3. Record concrete SPATIAL relationships between real objects using the predicate list. Only state relations you can actually see.
+4. USE RELATIONSHIPS TO INFER COMPOSITE IDENTITIES in "composites":
+   - many books inside/on a cupboard or shelf structure => "Bookshelf / bookcase"
+   - table with chairs around => "Dining table / dining area"
+   - flowers attached to a door => "Floral door decoration"
+   - flowers inside a vase => "Flower arrangement"
+   - multiple photo frames on a wall => "Wall photo display"
+   - laptop/desk with notebooks and books => "Study area"
+   Always explain the evidence (which objects and which relation) in the evidence field.
+5. Confidence is calibrated: 0.9+ only for multiple clear signals, 0.5-0.7 for plausible single-view observations, below 0.5 for uncertain. Never give guesses high scores.
+6. Do not invent objects that are not visible. Do not describe the whole room as one object.`;
 
 interface RawJsonObject {
   objects?: Array<{ label?: string; confidence?: number }>;
   scene?: { label?: string; confidence?: number; details?: string[] };
   relationships?: Array<{ subject?: string; predicate?: string; object?: string; confidence?: number }>;
+  composites?: Array<{ label?: string; evidence?: string; confidence?: number }>;
   description?: string;
 }
 
@@ -105,10 +123,22 @@ export function parseNemotronJson(text: string): NemotronSceneAnalysis | null {
         .slice(0, 12)
     : [];
 
+  const composites: NemotronComposite[] = Array.isArray(parsed.composites)
+    ? parsed.composites
+        .filter((c) => c && typeof c.label === "string" && c.label.trim())
+        .map((c) => ({
+          label: c.label!.trim(),
+          evidence: typeof c.evidence === "string" ? c.evidence.trim() : "",
+          confidence: Math.max(0, Math.min(1, typeof c.confidence === "number" ? c.confidence : 0.6)),
+        }))
+        .slice(0, 12)
+    : [];
+
   return {
     objects,
     scene: { label: normScene, confidence: sceneConfidence, heuristic: false, details },
     relationships,
+    composites,
     description: typeof parsed.description === "string" ? parsed.description.trim() : "",
   };
 }
@@ -193,7 +223,13 @@ const FLAG_KEY = "memobutton:nemotron-enabled";
 const KEY_KEY = "memobutton:nvidia-key";
 
 export function isNemotronEnabled(): boolean {
-  try { return localStorage.getItem(FLAG_KEY) === "on"; } catch { return false; }
+  try {
+    const flag = localStorage.getItem(FLAG_KEY);
+    if (flag === "off") return false; // explicit user opt-out always wins
+    if (flag === "on") return true;
+    // A saved key is itself an explicit opt-in — no second toggle needed.
+    return !!localStorage.getItem(KEY_KEY);
+  } catch { return false; }
 }
 export function getNemotronKey(): string {
   try { return localStorage.getItem(KEY_KEY) ?? ""; } catch { return ""; }

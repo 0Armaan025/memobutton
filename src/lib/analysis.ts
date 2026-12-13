@@ -11,6 +11,9 @@ import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
+import { getLocalEngine } from "./settings";
+import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
+import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
@@ -21,8 +24,10 @@ export interface AnalysisResult {
   relationships: Relationship[];
   quality: FrameQuality | null;
   status: "ok" | "blurry" | "error";
-  ai: "nemotron" | "local";
+  ai: "nemotron" | "local" | "owlvit";
+  engineLabel: string;
   description?: string;
+  composites: CompositeEntity[];
   error?: string;
   motion: MotionReading | null;
 }
@@ -83,7 +88,9 @@ async function tick() {
           quality,
           status: quality.sharp ? "ok" : "blurry",
           ai: latest?.ai ?? "local",
+          engineLabel: latest?.engineLabel ?? "Loading…",
           motion,
+          composites: latest?.composites ?? [],
         };
         onResult?.(latest);
 
@@ -141,8 +148,13 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             quality,
             status: "ok",
             ai: "nemotron",
+            engineLabel: "Nemotron VL 120B · NVIDIA free",
             description: analysis.description,
             motion: null,
+            composites: [
+              ...analysis.composites.map((c) => ({ label: c.label, evidence: c.evidence, confidence: c.confidence })),
+              ...deriveComposites(objects as DetectedObject[], relationships).map((c) => ({ label: c.label, evidence: c.evidence, confidence: c.confidence })),
+            ].filter((c, i, arr) => arr.findIndex((x) => x.label === c.label) === i),
           };
           // feed memory pipeline — cloud path
           processCloudSighting(canvas, analysis, timestamp).catch(() => {});
@@ -159,9 +171,34 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
   try {
     const big = captureFrame(1024, 576);
     const target = big ?? canvas;
-    const { objects, status, error } = await detectObjects(target);
+    let objects: DetectedObject[] = [];
+    let status: "ready" | "loading" | "error" = "ready";
+    let error: string | undefined;
+    let engineLabel = "TensorFlow COCO-SSD · mobilenet v2";
+
+    if (getLocalEngine() === "owlvit") {
+      const owl = await detectOpenVocabulary(target);
+      objects = owl.objects;
+      status = owl.status === "error" ? "error" : "ready";
+      error = owl.error;
+      engineLabel = owl.status === "loading"
+        ? "OWL-ViT · downloading model (~184MB, first time)"
+        : owl.status === "error" ? `OWL-ViT failed — ${getOwlError() ?? "unknown"}` : "OWL-ViT · open vocabulary (local)";
+      if (owl.status === "error" && !objects.length) {
+        // fall back to the fast local detector so the app never goes blind
+        const fallback = await detectObjects(target);
+        objects = fallback.objects;
+        engineLabel = "TensorFlow COCO-SSD · fallback";
+      }
+    } else {
+      const coco = await detectObjects(target);
+      objects = coco.objects;
+      status = coco.status;
+      error = coco.error;
+    }
+
     if (status === "error" && !objects.length) {
-      return { ...previous, quality, status: "error", error, ai: "local", motion: null };
+      return { ...previous, quality, status: "error", error, ai: "local", engineLabel, motion: null, composites: previous.composites ?? [] };
     }
     // stabilize across frames — kills jitter without a heavy tracker
     const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
@@ -179,8 +216,10 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       relationships,
       quality,
       status: "ok",
-      ai: "local",
+      ai: getLocalEngine() === "owlvit" ? "owlvit" : "local",
+      engineLabel,
       motion: null,
+      composites: deriveComposites(stable, relationships),
     };
 
     processSighting({
@@ -194,6 +233,6 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     return result;
   } catch (err: any) {
-    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", motion: null };
+    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [] };
   }
 }

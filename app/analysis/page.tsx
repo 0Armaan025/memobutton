@@ -74,6 +74,7 @@ export default function AnalysisPage() {
   const isActive = cam.status === "active";
   const isPaused = cam.status === "paused";
   const isCloud = analysis?.ai === "nemotron";
+  const isOwl = analysis?.ai === "owlvit";
   const tfModel = getModelName();
   const drift = analysis?.motion?.viewpointDrift;
   const motion = analysis?.motion?.motion ?? 0;
@@ -195,23 +196,16 @@ export default function AnalysisPage() {
             <p className="mt-2 text-xs font-semibold">{drift ? "Camera moving — paused" : motion > 0.2 ? "Slight movement — detecting" : "Stable"} <span className="text-[var(--muted)]">· {Math.round(motion * 100)}%</span></p>
           </div>
 
-          {analysis && <SceneCard scene={analysis.scene} relationships={analysis.relationships} ai={isCloud ? "nemotron" : "local"} description={analysis.description} />}
+          {analysis && <SceneCard
+            scene={analysis.scene}
+            relationships={analysis.relationships}
+            ai={analysis.ai}
+            engineLabel={analysis.engineLabel}
+            description={analysis.description}
+            composites={analysis.composites}
+            objects={analysis.objects}
+          />}
 
-          <div className="card p-4 md:p-5">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Detected</p>
-            {analysis && analysis.objects.length > 0 ? (
-              <ul className="mt-2 flex flex-wrap gap-1.5">
-                {analysis.objects.slice(0, 10).map((o, i) => (
-                  <li key={i} className="chip">
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: o.confidence >= 0.8 ? "var(--accent)" : o.confidence >= 0.5 ? "#fbbf24" : "#8b93a7" }} />
-                    {o.label} <span className="text-[var(--muted-2)]">{Math.round(o.confidence * 100)}%</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-xs text-[var(--muted)]">No objects yet — point at your surroundings.</p>
-            )}
-          </div>
         </div>
       </div>
     </ConsentGate>

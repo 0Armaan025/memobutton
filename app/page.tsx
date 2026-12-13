@@ -77,7 +77,7 @@ export default function Dashboard() {
               </h2>
               <span className="chip">
                 <StatusDot tone={analysis?.ai === "nemotron" ? "accent" : "gray"} />
-                {analysis?.ai === "nemotron" ? "Nemotron AI vision" : `TensorFlow · ${tfModel.replace("_", " ")}`}
+                {analysis?.engineLabel ?? `TensorFlow · ${tfModel.replace("_", " ")}`}
               </span>
             </div>
             {analysis ? (

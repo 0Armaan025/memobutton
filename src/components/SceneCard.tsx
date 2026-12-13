@@ -1,53 +1,98 @@
 "use client";
 import { type SceneAnalysis } from "@/lib/scene";
 import { type Relationship } from "@/lib/relationships";
+import type { CompositeEntity } from "@/lib/reasoning";
 import { ConfidenceRing, Pill } from "./ui";
-import { Sparkles, Brain } from "lucide-react";
+import { Sparkles, Brain, Layers, ZoomIn } from "lucide-react";
 
 export default function SceneCard({
   scene,
   relationships,
   ai = "local",
+  engineLabel,
   description,
+  composites = [],
+  objects = [],
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
-  ai?: "nemotron" | "local";
+  ai?: "nemotron" | "local" | "owlvit";
+  engineLabel?: string;
   description?: string;
+  composites?: CompositeEntity[];
+  objects?: Array<{ label: string; confidence: number }>;
 }) {
   const isCloud = ai === "nemotron";
+  const isOwl = ai === "owlvit";
   return (
-    <div className="card p-4">
+    <div className="card p-4 md:p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--muted)]">Scene</p>
-          <h3 className="mt-0.5 truncate text-lg font-black tracking-tight">{scene.label}</h3>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Scene</p>
+          <h3 className="mt-0.5 truncate text-lg font-black tracking-tight md:text-xl">{scene.label}</h3>
         </div>
         <ConfidenceRing confidence={scene.confidence} size={46} />
       </div>
 
-      <p className="mt-2 flex items-center gap-2 text-xs leading-relaxed text-[var(--muted)]">
-        {isCloud ? <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" /> : <Brain className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />}
-        <span>{description ?? scene.details.join(" · ")}</span>
+      <p className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-[var(--muted)]">
+        {isCloud ? <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" /> : <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />}
+        <span>{description || scene.details.join(" · ") || "No description"}</span>
       </p>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {isCloud ? <Pill tone="accent">Nemotron AI vision · NVIDIA free</Pill> : <Pill tone="neutral">Heuristic · local COCO-SSD</Pill>}
+        <Pill tone={isCloud || isOwl ? "accent" : "neutral"}>
+          {engineLabel ?? (isCloud ? "Nemotron VL · NVIDIA free" : isOwl ? "OWL-ViT · local" : "Local · TensorFlow COCO-SSD")}
+        </Pill>
         {scene.confidence < 0.55 && <Pill tone="warn">Uncertain</Pill>}
       </div>
 
+      {/* Inferred higher-level identities — the bookshelf case */}
+      {composites.length > 0 && (
+        <div className="mt-4 border-t border-[var(--line)] pt-3">
+          <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+            <Layers className="h-3.5 w-3.5" /> Inferred from relationships
+          </p>
+          <div className="space-y-1.5">
+            {composites.slice(0, 6).map((c, i) => (
+              <div key={i} className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold">{c.label}</p>
+                  <span className="text-[10px] text-[var(--muted)]">{Math.round(c.confidence * 100)}%</span>
+                </div>
+                {c.evidence && <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">{c.evidence}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Exhaustive object list — minute details */}
+      {objects.length > 0 && (
+        <div className="mt-4 border-t border-[var(--line)] pt-3">
+          <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">
+            <ZoomIn className="h-3.5 w-3.5" /> All detected objects ({objects.length})
+          </p>
+          <ul className="flex flex-wrap gap-1.5">
+            {objects.slice(0, 30).map((o, i) => (
+              <li key={i} className="chip">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: o.confidence >= 0.8 ? "var(--accent)" : o.confidence >= 0.5 ? "#fbbf24" : "#8b93a7" }} />
+                {o.label} <span className="text-[var(--muted-2)]">{Math.round(o.confidence * 100)}%</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {relationships.length > 0 && (
-        <div className="mt-3 border-t border-[var(--line)] pt-3">
-          <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Relationships</p>
+        <div className="mt-4 border-t border-[var(--line)] pt-3">
+          <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Spatial relationships</p>
           <ul className="space-y-1.5">
-            {relationships.slice(0, 6).map((r, i) => (
-              <li key={i} className="flex items-center gap-2 text-sm">
-                <span className="flex-1 truncate">
-                  <span className="text-[var(--accent)]">{r.subject}</span>
-                  <span className="text-[var(--muted)]"> {r.predicate.toLowerCase()} </span>
-                  <span className="text-[var(--accent)]">{r.object}</span>
-                </span>
-                <span className="shrink-0 text-[10px] text-[var(--muted-2)]">{(r.confidence * 100).toFixed(0)}%</span>
+            {relationships.slice(0, 8).map((r, i) => (
+              <li key={i} className="flex items-center gap-2 text-xs">
+                <span className="text-[var(--accent)]">{r.subject}</span>
+                <span className="text-[var(--muted)]">{r.predicate.toLowerCase()}</span>
+                <span className="text-[var(--accent)]">{r.object}</span>
+                <span className="ml-auto shrink-0 text-[10px] text-[var(--muted-2)]">{(r.confidence * 100).toFixed(0)}%</span>
               </li>
             ))}
           </ul>

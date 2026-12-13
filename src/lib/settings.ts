@@ -16,3 +16,14 @@ export function isAutoObserveEnabled(): boolean {
 export function setAutoObserveEnabled(enabled: boolean): void {
   try { localStorage.setItem(AUTO_OBSERVE_KEY, enabled ? "on" : "off"); } catch {}
 }
+
+// --- Local detection engine ---
+export type LocalEngine = "coco" | "owlvit";
+const LOCAL_ENGINE_KEY = "memobutton:local-engine";
+
+export function getLocalEngine(): LocalEngine {
+  try { return localStorage.getItem(LOCAL_ENGINE_KEY) === "owlvit" ? "owlvit" : "coco"; } catch { return "coco"; }
+}
+export function setLocalEngine(engine: LocalEngine): void {
+  try { localStorage.setItem(LOCAL_ENGINE_KEY, engine); } catch {}
+}
