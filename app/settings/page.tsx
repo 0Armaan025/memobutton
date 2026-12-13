@@ -24,6 +24,7 @@ export default function SettingsPage() {
   const [flStatus, setFlStatus] = useState<ReturnType<typeof getFlorenceStatus>>("idle");
   const [flProgress, setFlProgress] = useState<FlorenceProgress | null>(null);
   const [flError, setFlError] = useState<string | null>(null);
+  const [owlUiStatus, setOwlUiStatus] = useState<string>("idle");
   const [suppressed, setSuppressed] = useState<string[]>([]);
   const [minConf, setMinConf] = useState(0.35);
 
@@ -37,6 +38,7 @@ export default function SettingsPage() {
     setFlStatus(getFlorenceStatus());
     setFlProgress(getFlorenceProgress());
     setFlError(getFlorenceError());
+    setOwlUiStatus(getOwlStatus());
     setSuppressed(getSuppressedLabels());
     setMinConf(getMinConfidence());
   }, []);
@@ -88,6 +90,7 @@ export default function SettingsPage() {
     const ok = await loadFlorence((p) => setFlProgress({ ...p }));
     setFlStatus(getFlorenceStatus());
     setFlError(getFlorenceError());
+    setOwlUiStatus(getOwlStatus());
     setSuppressed(getSuppressedLabels());
     setMinConf(getMinConfidence());
     if (ok) {
@@ -104,6 +107,7 @@ export default function SettingsPage() {
     }
     if (localEngine === "owlvit" || localEngine === "ensemble") {
       await loadOwlVit();
+      setOwlUiStatus(getOwlStatus());
     }
     setFlStatus(getFlorenceStatus());
     setMessage(`Applied: ${localEngine.toUpperCase()} · Florence ${getFlorenceStatus()} · OWL-ViT ${getOwlStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
@@ -154,9 +158,11 @@ export default function SettingsPage() {
             return (
               <button
                 key={e.id}
-                onClick={() => {
-                  if (e.id === "nemotron") toggleNemotron(!nemotronOn);
-                  else { setEngine(e.id); setLocalEngine(e.id); }
+                onClick={async () => {
+                  if (e.id === "nemotron") { toggleNemotron(!nemotronOn); return; }
+                  setEngine(e.id); setLocalEngine(e.id);
+                  if (e.id === "florence" && getFlorenceStatus() !== "ready") await handleLoadFlorence();
+                  if (e.id === "owlvit" && getOwlStatus() !== "ready") { await loadOwlVit(); setOwlUiStatus(getOwlStatus()); }
                 }}
                 className={"rounded-xl border p-3 text-left transition " + (active ? "border-[var(--accent)] bg-[rgba(94,234,212,0.08)]" : "border-[var(--line)] bg-[var(--panel-2)] hover:border-[var(--line-strong)]")}
               >
@@ -204,7 +210,7 @@ export default function SettingsPage() {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button onClick={handleApplyModels} className="btn btn-primary text-xs">Apply models now</button>
           <Pill tone="neutral">COCO-SSD · always ready</Pill>
-          <Pill tone={getOwlStatus() === "ready" ? "good" : "neutral"}>OWL-ViT · {getOwlStatus()}</Pill>
+          <Pill tone={owlUiStatus === "ready" ? "good" : "neutral"}>OWL-ViT · {owlUiStatus}</Pill>
           <Pill tone={flStatus === "ready" ? "good" : "neutral"}>Florence-2 · {flStatus}</Pill>
           <Pill tone={nemotronOn ? "accent" : "neutral"}>Nemotron · {nemotronOn ? "ON" : "OFF"}</Pill>
         </div>

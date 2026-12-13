@@ -87,8 +87,9 @@ async function tick() {
     if (canvas) {
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        const quality = assessFrame({ data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height });
-        const motion = motionTracker.update({ data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height });
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const quality = assessFrame({ data: imageData.data, width: canvas.width, height: canvas.height });
+        const motion = motionTracker.update({ data: imageData.data, width: canvas.width, height: canvas.height });
         const engine = getLocalEngine();
 
         latest = {
@@ -281,7 +282,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
   // local fallback (COCO-SSD — free, on-device)
   try {
-    const big = captureFrame(1024, 576);
+    const big = captureFrame(1280, 720);
     const target = big ?? canvas;
     let objects: DetectedObject[] = [];
     let status: "ready" | "loading" | "error" = "ready";

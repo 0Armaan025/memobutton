@@ -29,6 +29,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [now, setNow] = useState<string>("");
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +41,16 @@ export default function Dashboard() {
     setNow(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
     return () => { cancelled = true; clearInterval(t); };
   }, []);
+
+  useEffect(() => {
+    const urls: string[] = [];
+    const next: Record<string, string> = {};
+    for (const o of objects.slice(0, 3)) {
+      if (o.lastImageBlob) { const u = URL.createObjectURL(o.lastImageBlob); urls.push(u); next[o.objectId] = u; }
+    }
+    setThumbs(next);
+    return () => { for (const u of urls) URL.revokeObjectURL(u); };
+  }, [objects]);
 
   const recent = objects.slice(0, 3);
   const verified = objects.filter((o) => o.status === "VERIFIED").length;

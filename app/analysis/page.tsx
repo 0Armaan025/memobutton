@@ -223,14 +223,33 @@ export default function AnalysisPage() {
         {/* scene side */}
         <div className="space-y-3">
           <div className="card p-4 md:p-5">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Motion</p>
-            <div className="mt-3 flex items-end gap-1.5 h-16" aria-label={`Motion ${Math.round(motion * 100)}%`}>
-              {Array.from({ length: 12 }).map((_, i) => {
-                const level = Math.min(1, Math.max(0.08, motion * (0.72 + (i % 3) * 0.14)));
-                return <div key={i} className="flex-1 rounded-sm transition-all" style={{ height: `${Math.round(level * 100)}%`, background: level > 0.35 ? "#fbbf24" : "var(--accent)", opacity: level > 0.35 ? 1 : 0.75 }} />;
-              })}
-            </div>
-            <p className="mt-2 text-xs font-semibold">{drift ? "Camera moving — paused" : motion > 0.2 ? "Slight movement — detecting" : "Stable"} <span className="text-[var(--muted)]">· {Math.round(motion * 100)}%</span></p>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Frame stats</p>
+            {(() => {
+              const q = analysis?.quality;
+              const rows = [
+                { label: "Sharpness", value: q ? Math.round(q.score * 100) : 0, tone: "var(--accent)" },
+                { label: "Motion", value: Math.round(motion * 100), tone: motion >= 0.35 ? "#fbbf24" : "var(--accent)" },
+                { label: "Brightness", value: q ? Math.round((q.brightness / 255) * 100) : 0, tone: "#818cf8" },
+              ];
+              return (
+                <div className="mt-3 space-y-2.5">
+                  {rows.map((row) => (
+                    <div key={row.label}>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[var(--muted)]">{row.label}</span>
+                        <span className="font-bold">{row.value}%</span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--panel-3)]">
+                        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(2, Math.min(100, row.value))}%`, background: row.tone }} />
+                      </div>
+                    </div>
+                  ))}
+                  <p className="pt-1 text-[11px] text-[var(--muted)]">
+                    {analysis ? `${analysis.objects.length} objects · ${analysis.frameW}×${analysis.frameH} frame · updated ${new Date(analysis.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}` : "Start analysis to see live frame stats."}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
 
           {notice && <p className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">{notice}</p>}
