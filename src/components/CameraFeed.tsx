@@ -142,7 +142,7 @@ export default function CameraFeed() {
       </div>
 
       {/* camera modes */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--panel)] px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] bg-[var(--panel)] px-3 py-2">
         <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted-2)]">Camera</span>
         {(["auto", "front", "rear"] as const).map((m) => (
           <button

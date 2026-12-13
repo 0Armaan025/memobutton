@@ -100,7 +100,7 @@ export default function AnalysisPage() {
         </div>
       </header>
 
-      <div className="grid gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-4 lg:gap-6 xl:grid-cols-[1.35fr_1fr]">
         {/* video + controls */}
         <div className="space-y-3">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50">
@@ -143,7 +143,7 @@ export default function AnalysisPage() {
 
             <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 backdrop-blur">
               <Activity className="h-3 w-3 text-[var(--accent)]" />
-              <span className="text-[10px] font-bold tracking-widest text-white">{observing ? "OBSERVING" : "IDLE"}</span>
+              <span className="text-[10px] font-bold tracking-widest text-white">{analysis?.busy ? "ANALYZING…" : observing ? "OBSERVING" : "IDLE"}</span>
             </div>
           </div>
 

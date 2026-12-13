@@ -202,7 +202,7 @@ function MemoryContent() {
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-[1fr_1.1fr]">
+      <div className="grid gap-4 xl:grid-cols-[1fr_1.1fr]">
         {/* list column */}
         <div className="space-y-2">
           {loading && (

@@ -33,6 +33,7 @@ export interface AnalysisResult {
   description?: string;
   composites: CompositeEntity[];
   error?: string;
+  busy: boolean;
   motion: MotionReading | null;
 }
 
@@ -42,6 +43,7 @@ let running = false;
 let onResult: ((r: AnalysisResult) => void) | null = null;
 let lastAnalyze = 0;
 let previousObjects: DetectedObject[] = [];
+let analyzing = false;
 const motionTracker = createMotionTracker();
 
 const ANALYZE_INTERVAL = 900; // ms between detections
@@ -93,6 +95,7 @@ async function tick() {
           status: quality.sharp ? "ok" : "blurry",
           ai: latest?.ai ?? "local",
           engineLabel: latest?.engineLabel ?? "Loading…",
+          busy: analyzing,
           frameW: latest?.frameW ?? 0,
           frameH: latest?.frameH ?? 0,
           motion,
@@ -101,13 +104,21 @@ async function tick() {
         onResult?.(latest);
 
         const now = Date.now();
-        const interval = getLocalEngine() === "ensemble" ? 4500 : ANALYZE_INTERVAL;
-        if (quality.sharp && now - lastAnalyze >= interval) {
+        // Never stack model calls: heavy WASM inference blocks the UI thread.
+        const interval = getLocalEngine() === "ensemble" ? 10000 : ANALYZE_INTERVAL;
+        if (quality.sharp && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
-          const result = await runAnalysis(canvas, quality, latest);
-          if (result) {
-            latest = result;
-            onResult?.(result);
+          analyzing = true;
+          try {
+            const result = await runAnalysis(canvas, quality, latest);
+            if (result) {
+              latest = result;
+              latest.motion = motion;
+              latest.busy = false;
+              onResult?.(result);
+            }
+          } finally {
+            analyzing = false;
           }
         }
       }
@@ -165,7 +176,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const timestamp = Date.now();
     const result: AnalysisResult = {
       timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
-      status: "ok", ai: "ensemble",
+      status: "ok", ai: "ensemble", busy: false,
       engineLabel: `Ensemble · ${sources.length || 1} model${sources.length === 1 ? "" : "s"} (${sources.map((s) => s.engine).join(" + ") || "none ready"})`,
       description,
       frameW: canvas.width, frameH: canvas.height,
@@ -212,7 +223,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             relationships,
             quality,
             status: "ok",
-            ai: "nemotron",
+            ai: "nemotron", busy: false,
             frameW: canvas.width, frameH: canvas.height,
             engineLabel: "Nemotron VL 120B · NVIDIA free",
             description: analysis.description,
@@ -279,7 +290,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
 
     if (status === "error" && !objects.length) {
-      return { ...previous, quality, status: "error", error, ai: "local", engineLabel, motion: null, composites: previous.composites ?? [] };
+      return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [] };
     }
     // stabilize across frames — kills jitter without a heavy tracker
     const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
@@ -295,7 +306,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       scene,
       relationships,
       quality,
-      status: "ok",
+      status: "ok", busy: false,
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
       frameW: canvas.width, frameH: canvas.height,
       objects: cleanObjects(stable),
@@ -316,6 +327,6 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     return result;
   } catch (err: any) {
-    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [] };
+    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", busy: false, engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [] };
   }
 }

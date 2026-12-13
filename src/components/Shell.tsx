@@ -17,7 +17,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh">
       {/* ============ DESKTOP SIDEBAR ============ */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-[var(--line)] bg-[var(--panel)]/80 backdrop-blur-xl md:flex">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-[var(--line)] bg-[var(--panel)]/80 backdrop-blur-xl lg:flex">
         <div className="border-b border-[var(--line)] px-6 py-6">
           <p className="bg-gradient-to-r from-[#5eead4] via-[#a7f3d0] to-[#818cf8] bg-clip-text text-2xl font-black tracking-tight text-transparent">MEMOBUTTON</p>
           <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">Visual memory assistant · on-device only</p>
@@ -49,14 +49,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* ============ MAIN ============ */}
-      <main className="md:pl-64">
-        <div className="mx-auto w-full max-w-[1400px] px-4 pb-24 pt-5 md:px-8 md:pb-10 md:pt-8">
+      <main className="lg:pl-64">
+        <div className="mx-auto w-full max-w-[1400px] px-3 pb-24 pt-4 sm:px-5 lg:px-8 lg:pb-10 lg:pt-8">
           {children}
         </div>
       </main>
 
       {/* ============ MOBILE BOTTOM NAV ============ */}
-      <nav className="sticky bottom-0 z-40 border-t border-[var(--line)] bg-[var(--panel)]/90 backdrop-blur-xl safe-bottom md:hidden">
+      <nav className="sticky bottom-0 z-40 border-t border-[var(--line)] bg-[var(--panel)]/90 backdrop-blur-xl safe-bottom lg:hidden">
         <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5 pb-2">
           {items.map(({ href, label, icon: Icon }) => {
             const active = path === href || (href !== "/" && path.startsWith(href));

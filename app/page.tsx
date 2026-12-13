@@ -63,7 +63,7 @@ export default function Dashboard() {
         <span className="chip"><ShieldCheck className="h-3.5 w-3.5 text-[#34d399]" /> Local-only</span>
       </header>
 
-      <div className="grid gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-4 lg:gap-6 xl:grid-cols-[1.35fr_1fr]">
         {/* LEFT: camera + AI status */}
         <div className="space-y-4 md:space-y-5">
           {/* live camera hero */}
