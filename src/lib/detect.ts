@@ -39,10 +39,13 @@ async function getModel() {
     await import("@tensorflow/tfjs-backend-webgl"); // registers the webgl backend
     await tf.ready();
     const cocoSsd = await import("@tensorflow-models/coco-ssd");
+    // Low-power phones get the lite model so inference never starves the UI.
+    const cores = (navigator as any).hardwareConcurrency ?? 8;
+    const mem = (navigator as any).deviceMemory ?? 8;
+    const preferred = cores <= 4 || mem <= 4 ? "lite_mobilenet_v2" : "mobilenet_v2";
     try {
-      // Prefer the more accurate mobilenet_v2; fall back to the fast lite model
-      const model = await cocoSsd.load({ base: "mobilenet_v2" });
-      modelName = "mobilenet_v2";
+      const model = await cocoSsd.load({ base: preferred as any });
+      modelName = preferred;
       return model;
     } catch {
       const model = await cocoSsd.load({ base: "lite_mobilenet_v2" });

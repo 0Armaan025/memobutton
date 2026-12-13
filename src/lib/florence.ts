@@ -109,14 +109,14 @@ export interface FlorenceAnalysis {
   error?: string;
 }
 
-async function runTask(task: string, canvas: HTMLCanvasElement) {
+async function runTask(task: string, canvas: HTMLCanvasElement, maxTokens = 160) {
   if (!processor || !model) throw new Error("Florence model not loaded");
   const { RawImage } = await getModules();
   const image = RawImage.fromCanvas(canvas);
   const inputs = await processor(image, task);
   const output = await model.generate({
     ...inputs,
-    max_new_tokens: 256,
+    max_new_tokens: maxTokens,
     do_sample: false,
     num_beams: 1,
   });
@@ -125,16 +125,19 @@ async function runTask(task: string, canvas: HTMLCanvasElement) {
 }
 
 /** Full local analysis: dense detection + minute-detail caption. */
-export async function analyzeWithFlorence(canvas: HTMLCanvasElement): Promise<FlorenceAnalysis> {
+export async function analyzeWithFlorence(canvas: HTMLCanvasElement, opts: { caption?: boolean } = {}): Promise<FlorenceAnalysis> {
   if (status !== "ready" || !processor || !model) {
     return { objects: [], description: "", status: status === "loading" ? "loading" : "error", error: "Model not loaded yet" };
   }
   try {
     // sequential: WASM generation is not safe to interleave on one model
     const od = await runTask("<OD>", canvas);
-    const cap = await runTask("<MORE_DETAILED_CAPTION>", canvas);
     const detected = mapFlorenceObjects(od.parsed?.["<OD>"], canvas.width, canvas.height);
-    const description = String(cap.parsed?.["<MORE_DETAILED_CAPTION>"] ?? cap.text ?? "").trim();
+    let description = "";
+    if (opts.caption !== false) {
+      const cap = await runTask("<MORE_DETAILED_CAPTION>", canvas, 192);
+      description = String(cap.parsed?.["<MORE_DETAILED_CAPTION>"] ?? cap.text ?? "").trim();
+    }
     return { objects: detected, description, status: "ready" };
   } catch (err: any) {
     return { objects: [], description: "", status: "error", error: err?.message ?? String(err) };

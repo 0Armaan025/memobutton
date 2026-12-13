@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, type LocalEngine } from "@/lib/settings";
-import { getOwlStatus } from "@/lib/owlvit";
+import { getOwlStatus, loadOwlVit } from "@/lib/owlvit";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
@@ -98,9 +98,12 @@ export default function SettingsPage() {
   }
 
   async function handleApplyModels() {
-    if (localEngine === "florence" && getFlorenceStatus() !== "ready") {
+    if ((localEngine === "florence" || localEngine === "ensemble") && getFlorenceStatus() !== "ready") {
       const ok = await handleLoadFlorence();
       if (!ok) return;
+    }
+    if (localEngine === "owlvit" || localEngine === "ensemble") {
+      await loadOwlVit();
     }
     setFlStatus(getFlorenceStatus());
     setMessage(`Applied: ${localEngine.toUpperCase()} · Florence ${getFlorenceStatus()} · OWL-ViT ${getOwlStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
@@ -141,8 +144,8 @@ export default function SettingsPage() {
         <p className="mt-1 text-xs text-[var(--muted)]">Choose the engine used on the Live tab. The active one is marked.</p>
         <div className="mt-3 grid gap-2 md:grid-cols-3">
           {([
-            { id: "ensemble", title: "Combined (best · default)", desc: "Runs every loaded model and merges by agreement. Agreement raises confidence. Uses Nemotron too when available. Slower (~4.5s) but the most accurate.", badge: "DEFAULT · BEST" },
-            { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest. 80 common classes. Runs instantly, offline, tiny download.", badge: "Fast · offline" },
+            { id: "ensemble", title: "Combined (all loaded models)", desc: "Runs COCO every cycle plus one heavy model per cycle in rotation (OWL-ViT / Florence-2 / Nemotron), merged by agreement. Load heavy models below first. Slower but deepest.", badge: "OPT-IN · COMBINED" },
+            { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest and safest default. 80 common classes. Runs instantly, offline, tiny download. Never freezes the UI.", badge: "DEFAULT · FAST" },
             { id: "owlvit", title: "OWL-ViT (open vocabulary)", desc: "Finds wallets, keys, headphones, books, shelves — anything you describe. Local, no key. First load ~184MB, then cached.", badge: "Best local detail" },
             { id: "florence", title: "Florence-2 (best local)", desc: "Microsoft vision-language model: dense detection with boxes + minute-detail caption + phrase grounding. Local, no key. ~103MB, load it below first.", badge: "Strongest local" },
             { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene + relationship reasoning and minute detail. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },

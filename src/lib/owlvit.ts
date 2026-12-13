@@ -56,6 +56,11 @@ async function getPipeline() {
   return pipelinePromise;
 }
 
+/** Explicitly load the model now (used by Settings → Apply). Resolves when ready. */
+export async function loadOwlVit(): Promise<boolean> {
+  try { await getPipeline(); return owlStatus === "ready"; } catch { return false; }
+}
+
 /** Start downloading/loading the model in the background. Safe to call repeatedly. */
 export function preloadOwlVit(): void {
   if (owlStatus === "ready" || owlStatus === "loading") return;

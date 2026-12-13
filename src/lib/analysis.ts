@@ -12,9 +12,9 @@ import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDat
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
-import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "./owlvit";
+import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
 import { combineDetections, type ModelDetections } from "./ensemble";
-import { analyzeWithFlorence, getFlorenceStatus, preloadFlorence } from "./florence";
+import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
 
@@ -44,6 +44,9 @@ let onResult: ((r: AnalysisResult) => void) | null = null;
 let lastAnalyze = 0;
 let previousObjects: DetectedObject[] = [];
 let analyzing = false;
+const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; description?: string }>();
+let ensembleTurn = 0;
+const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 const motionTracker = createMotionTracker();
 
 const ANALYZE_INTERVAL = 900; // ms between detections
@@ -56,10 +59,8 @@ export function getLatestAnalysis(): AnalysisResult | null {
 
 export function startObservation(cb: (r: AnalysisResult) => void): void {
   onResult = cb; // always point the singleton loop at the newest mounted page
-  // Warm the heavy local models in the background so the ensemble improves
-  // itself over the first cycles; COCO-SSD answers immediately meanwhile.
-  if (getLocalEngine() === "ensemble" || getLocalEngine() === "owlvit") preloadOwlVit();
-  if (getLocalEngine() === "ensemble" || getLocalEngine() === "florence") preloadFlorence();
+  // NOTE: heavy models are NEVER auto-loaded here — WASM model loads block
+  // the UI thread. Load them explicitly in Settings → Apply models.
   if (running) return;
   running = true;
   scheduleNext();
@@ -112,7 +113,7 @@ async function tick() {
         // Never stack model calls: heavy WASM inference blocks the UI thread.
         // Blur still gates detection, but ordinary handheld movement no longer
         // starves it — only violent motion pauses analysis.
-        const interval = getLocalEngine() === "ensemble" ? 3500 : ANALYZE_INTERVAL;
+        const interval = getLocalEngine() === "ensemble" ? 6000 : ANALYZE_INTERVAL;
         const usableMotion = motion.motion < 0.85;
         if (quality.sharp && usableMotion && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
@@ -125,6 +126,7 @@ async function tick() {
               latest.busy = false;
               onResult?.(result);
             }
+            lastAnalyze = Date.now(); // cooldown starts when inference finishes
           } finally {
             analyzing = false;
           }
@@ -143,47 +145,65 @@ function cleanObjects(objects: DetectedObject[]): DetectedObject[] {
 }
 
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
-  // ENSEMBLE — every available model, combined by agreement
+  // ENSEMBLE — every LOADED model, one heavy engine per cycle on rotation.
+  // COCO-SSD runs fresh every cycle; OWL-ViT / Florence-2 / Nemotron rotate,
+  // each reusing its previous detections for one cycle. Yields between models
+  // so the UI stays responsive.
   if (getLocalEngine() === "ensemble") {
-    // Ensemble models need detail: analyse a full-size frame, never the
-    // 320px quality-gate thumbnail.
-    const target = captureFrame(1024, 576) ?? canvas;
-    const sources: ModelDetections[] = [];
+    const target = captureFrame(768, 432) ?? canvas;
+    const byEngine = new Map<string, DetectedObject[]>();
     let description: string | undefined;
+
     const coco = await detectObjects(target);
-    if (coco.objects.length) sources.push({ engine: "COCO-SSD", objects: coco.objects });
-    preloadOwlVit();
-    if (getOwlStatus() === "ready") {
-      const owl = await detectOpenVocabulary(target, undefined, 0.05);
-      if (owl.objects.length) sources.push({ engine: "OWL-ViT", objects: owl.objects });
-    }
-    preloadFlorence();
-    if (getFlorenceStatus() === "ready") {
-      const fl = await analyzeWithFlorence(target);
-      if (fl.objects.length) sources.push({ engine: "Florence-2", objects: fl.objects });
-      if (fl.description) description = fl.description;
-    }
-    if (isNemotronEnabled()) {
-      try {
-        const dataUri = canvasToJpegDataUri(target, 768, 576);
+    if (coco.objects.length) byEngine.set("COCO-SSD", coco.objects);
+    await yieldToUi();
+
+    const heavy: Array<{ name: string; ready: boolean; run: () => Promise<{ objects: DetectedObject[]; description?: string }> }> = [];
+    if (getOwlStatus() === "ready") heavy.push({
+      name: "OWL-ViT", ready: true,
+      run: async () => ({ objects: (await detectOpenVocabulary(target, undefined, 0.05)).objects }),
+    });
+    if (getFlorenceStatus() === "ready") heavy.push({
+      name: "Florence-2", ready: true,
+      run: async () => { const f = await analyzeWithFlorence(target, { caption: false }); return { objects: f.objects, description: f.description || undefined }; },
+    });
+    if (isNemotronEnabled()) heavy.push({
+      name: "Nemotron", ready: true,
+      run: async () => {
+        const uri = canvasToJpegDataUri(target, 768, 576);
         const key = getNemotronKey();
-        if (dataUri && key) {
-          const res = await analyzeWithNemotron(dataUri, key);
-          if (res.status === "ready" && res.data) {
-            sources.push({
-              engine: "Nemotron",
-              objects: res.data.objects.map((o) => ({
-                label: o.label, confidence: o.confidence, box: [0, 0, 0, 0] as [number, number, number, number], area: 0,
-              })),
-            });
-            if (res.data.description) description = res.data.description;
-          }
-        }
-      } catch { /* cloud failure never breaks local analysis */ }
+        if (!uri || !key) return { objects: [] };
+        const res = await analyzeWithNemotron(uri, key);
+        if (res.status !== "ready" || !res.data) return { objects: [] };
+        return {
+          objects: res.data.objects.map((o) => ({ label: o.label, confidence: o.confidence, box: [0, 0, 0, 0] as [number, number, number, number], area: 0 })),
+          description: res.data.description || undefined,
+        };
+      },
+    });
+
+    if (heavy.length) {
+      const pick = heavy[ensembleTurn % heavy.length];
+      ensembleTurn += 1;
+      try {
+        const out = await pick.run();
+        ensembleCache.set(pick.name, { objects: out.objects, at: Date.now(), description: out.description });
+        if (out.description) description = out.description;
+      } catch { /* keep previous cached detections for this engine */ }
+      await yieldToUi();
+    }
+    for (const h of heavy) {
+      const cached = ensembleCache.get(h.name);
+      if (cached && Date.now() - cached.at < 90_000 && cached.objects.length && !byEngine.has(h.name)) {
+        byEngine.set(h.name, cached.objects);
+        if (!description && cached.description) description = cached.description;
+      }
     }
 
-    const merged = combineDetections(sources.map((s) => ({ engine: s.engine, objects: cleanObjects(s.objects) })));
+    const sources: ModelDetections[] = [...byEngine.entries()].map(([engine, objects]) => ({ engine, objects }));
+    const merged = combineDetections(sources.map((src) => ({ engine: src.engine, objects: cleanObjects(src.objects) })));
     const stable = stabilizeDetections(merged);
+    previousObjects = stable;
     const scene = classifyScene(stable);
     const relationships = deriveRelationships(stable);
     const timestamp = Date.now();
@@ -191,8 +211,8 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
       status: "ok", ai: "ensemble", busy: false,
       engineLabel: sources.length
-        ? `Ensemble · ${sources.length} model${sources.length === 1 ? "" : "s"} (${sources.map((s) => s.engine).join(" + ")})`
-        : "Ensemble · loading local models…",
+        ? `Ensemble · ${sources.length} model${sources.length === 1 ? "" : "s"} (${sources.map((src) => src.engine).join(" + ")})`
+        : "Ensemble · load models in Settings",
       description,
       frameW: target.width, frameH: target.height,
       motion: null,

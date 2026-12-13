@@ -21,6 +21,11 @@ export default function AnalysisPage() {
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const lastUiRef = useRef(0);
+  const pushAnalysis = (r: AnalysisResult) => {
+    const n = Date.now();
+    if (n - lastUiRef.current >= 600) { lastUiRef.current = n; setAnalysis(r); }
+  };
 
   useEffect(() => {
     const unsub = onCameraState(setCam);
@@ -47,7 +52,7 @@ export default function AnalysisPage() {
   // observation here instead of forcing a restart.
   useEffect(() => {
     if (cam.status === "active" && hasConsent() && !observing) {
-      startObservation((r) => setAnalysis(r));
+      startObservation(pushAnalysis);
       setObserving(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -65,7 +70,7 @@ export default function AnalysisPage() {
       try { savedMode = localStorage.getItem("memobutton:camera-mode"); } catch {}
       if (savedMode === "front" || savedMode === "rear") await startCamera(savedMode);
       else await startCameraAuto();
-      startObservation((r) => setAnalysis(r));
+      startObservation(pushAnalysis);
       setObserving(true);
     } catch {
       // error surfaced through cam state
@@ -93,7 +98,7 @@ export default function AnalysisPage() {
     }
     resumeCamera();
     setObserving(true);
-    startObservation((r) => setAnalysis(r));
+    startObservation(pushAnalysis);
   }
 
   const isActive = cam.status === "active";
