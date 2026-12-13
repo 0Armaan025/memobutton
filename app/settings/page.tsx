@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
-import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, type LocalEngine } from "@/lib/settings";
+import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, type LocalEngine } from "@/lib/settings";
+import { getOwlStatus } from "@/lib/owlvit";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
@@ -23,6 +24,8 @@ export default function SettingsPage() {
   const [flStatus, setFlStatus] = useState<ReturnType<typeof getFlorenceStatus>>("idle");
   const [flProgress, setFlProgress] = useState<FlorenceProgress | null>(null);
   const [flError, setFlError] = useState<string | null>(null);
+  const [suppressed, setSuppressed] = useState<string[]>([]);
+  const [minConf, setMinConf] = useState(0.35);
 
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
@@ -34,6 +37,8 @@ export default function SettingsPage() {
     setFlStatus(getFlorenceStatus());
     setFlProgress(getFlorenceProgress());
     setFlError(getFlorenceError());
+    setSuppressed(getSuppressedLabels());
+    setMinConf(getMinConfidence());
   }, []);
 
   function toggleNemotron(on: boolean) {
@@ -83,10 +88,23 @@ export default function SettingsPage() {
     const ok = await loadFlorence((p) => setFlProgress({ ...p }));
     setFlStatus(getFlorenceStatus());
     setFlError(getFlorenceError());
+    setSuppressed(getSuppressedLabels());
+    setMinConf(getMinConfidence());
     if (ok) {
       setMessage("Florence-2 ready — select it as the local engine and open the Live tab.");
       setTimeout(() => setMessage(null), 6000);
     }
+    return ok;
+  }
+
+  async function handleApplyModels() {
+    if (localEngine === "florence" && getFlorenceStatus() !== "ready") {
+      const ok = await handleLoadFlorence();
+      if (!ok) return;
+    }
+    setFlStatus(getFlorenceStatus());
+    setMessage(`Applied: ${localEngine.toUpperCase()} · Florence ${getFlorenceStatus()} · OWL-ViT ${getOwlStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
+    setTimeout(() => setMessage(null), 7000);
   }
 
   function toggleRecIndicator(on: boolean) {
@@ -123,6 +141,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-xs text-[var(--muted)]">Choose the engine used on the Live tab. The active one is marked.</p>
         <div className="mt-3 grid gap-2 md:grid-cols-3">
           {([
+            { id: "ensemble", title: "Combined (best · default)", desc: "Runs every loaded model and merges by agreement. Agreement raises confidence. Uses Nemotron too when available. Slower (~4.5s) but the most accurate.", badge: "DEFAULT · BEST" },
             { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest. 80 common classes. Runs instantly, offline, tiny download.", badge: "Fast · offline" },
             { id: "owlvit", title: "OWL-ViT (open vocabulary)", desc: "Finds wallets, keys, headphones, books, shelves — anything you describe. Local, no key. First load ~184MB, then cached.", badge: "Best local detail" },
             { id: "florence", title: "Florence-2 (best local)", desc: "Microsoft vision-language model: dense detection with boxes + minute-detail caption + phrase grounding. Local, no key. ~103MB, load it below first.", badge: "Strongest local" },
@@ -174,6 +193,50 @@ export default function SettingsPage() {
           </div>
         )}
         {flError && <p className="mt-2 text-xs text-red-300">{flError}</p>}
+      </Card>
+
+      {/* Apply / refresh models */}
+      <Card className="mb-3 p-4 md:col-span-2 lg:col-span-3">
+        <h2 className="flex items-center gap-2 text-sm font-bold"><Zap className="h-4 w-4 text-[var(--accent)]" /> Apply / refresh models</h2>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button onClick={handleApplyModels} className="btn btn-primary text-xs">Apply models now</button>
+          <Pill tone="neutral">COCO-SSD · always ready</Pill>
+          <Pill tone={getOwlStatus() === "ready" ? "good" : "neutral"}>OWL-ViT · {getOwlStatus()}</Pill>
+          <Pill tone={flStatus === "ready" ? "good" : "neutral"}>Florence-2 · {flStatus}</Pill>
+          <Pill tone={nemotronOn ? "accent" : "neutral"}>Nemotron · {nemotronOn ? "ON" : "OFF"}</Pill>
+        </div>
+        <p className="mt-2 text-[10px] text-[var(--muted-2)]">Applying reloads the chosen engine state. The Live tab picks it up automatically — no page reload needed.</p>
+      </Card>
+
+      {/* detection tuning */}
+      <Card className="mb-3 p-4 md:col-span-2 lg:col-span-3">
+        <h2 className="text-sm font-bold">Detection tuning</h2>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <label className="block text-xs text-[var(--muted)]">
+            Minimum confidence: <strong className="text-[var(--text)]">{Math.round(minConf * 100)}%</strong>
+            <input
+              type="range" min="0" max="0.9" step="0.05"
+              value={minConf}
+              onChange={(e) => { const v = Number(e.target.value); setMinConf(v); setMinConfidence(v); }}
+              className="mt-2 w-full accent-[#5eead4]"
+            />
+            <span className="text-[10px] text-[var(--muted-2)]">Raise it if you see false detections (e.g. a photo of a person being called a person).</span>
+          </label>
+          <div>
+            <p className="text-xs text-[var(--muted)]">Hidden labels (false detections)</p>
+            {suppressed.length === 0 ? (
+              <p className="mt-1 text-[10px] text-[var(--muted-2)]">None. Tap an object label on the Live tab to hide it.</p>
+            ) : (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {suppressed.map((l) => (
+                  <button key={l} onClick={() => { unsuppressLabel(l); setSuppressed(getSuppressedLabels()); }} className="chip hover:!border-red-900 hover:!text-red-300" title="Undo">
+                    {l} ✕
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </Card>
 
       {/* settings grid */}

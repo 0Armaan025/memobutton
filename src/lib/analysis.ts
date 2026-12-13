@@ -11,8 +11,9 @@ import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
-import { getLocalEngine } from "./settings";
-import { detectOpenVocabulary, getOwlError } from "./owlvit";
+import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
+import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
+import { combineDetections, type ModelDetections } from "./ensemble";
 import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
@@ -25,8 +26,10 @@ export interface AnalysisResult {
   relationships: Relationship[];
   quality: FrameQuality | null;
   status: "ok" | "blurry" | "error";
-  ai: "nemotron" | "local" | "owlvit" | "florence";
+  ai: "nemotron" | "local" | "owlvit" | "florence" | "ensemble";
   engineLabel: string;
+  frameW: number;
+  frameH: number;
   description?: string;
   composites: CompositeEntity[];
   error?: string;
@@ -90,13 +93,16 @@ async function tick() {
           status: quality.sharp ? "ok" : "blurry",
           ai: latest?.ai ?? "local",
           engineLabel: latest?.engineLabel ?? "Loading…",
+          frameW: latest?.frameW ?? 0,
+          frameH: latest?.frameH ?? 0,
           motion,
           composites: latest?.composites ?? [],
         };
         onResult?.(latest);
 
         const now = Date.now();
-        if (quality.sharp && now - lastAnalyze >= ANALYZE_INTERVAL) {
+        const interval = getLocalEngine() === "ensemble" ? 4500 : ANALYZE_INTERVAL;
+        if (quality.sharp && now - lastAnalyze >= interval) {
           lastAnalyze = now;
           const result = await runAnalysis(canvas, quality, latest);
           if (result) {
@@ -111,7 +117,65 @@ async function tick() {
   scheduleNext();
 }
 
+function cleanObjects(objects: DetectedObject[]): DetectedObject[] {
+  const suppressed = new Set(getSuppressedLabels());
+  const min = getMinConfidence();
+  return objects.filter((o) => !suppressed.has(o.label.toLowerCase().trim()) && o.confidence >= min);
+}
+
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
+  // ENSEMBLE — every available model, combined by agreement
+  if (getLocalEngine() === "ensemble") {
+    const sources: ModelDetections[] = [];
+    let description: string | undefined;
+    const coco = await detectObjects(canvas);
+    if (coco.objects.length) sources.push({ engine: "COCO-SSD", objects: coco.objects });
+    if (getOwlStatus() === "ready") {
+      const owl = await detectOpenVocabulary(canvas);
+      if (owl.objects.length) sources.push({ engine: "OWL-ViT", objects: owl.objects });
+    }
+    if (getFlorenceStatus() === "ready") {
+      const fl = await analyzeWithFlorence(canvas);
+      if (fl.objects.length) sources.push({ engine: "Florence-2", objects: fl.objects });
+      if (fl.description) description = fl.description;
+    }
+    if (isNemotronEnabled()) {
+      try {
+        const dataUri = canvasToJpegDataUri(canvas, 768, 576);
+        const key = getNemotronKey();
+        if (dataUri && key) {
+          const res = await analyzeWithNemotron(dataUri, key);
+          if (res.status === "ready" && res.data) {
+            sources.push({
+              engine: "Nemotron",
+              objects: res.data.objects.map((o) => ({
+                label: o.label, confidence: o.confidence, box: [0, 0, 0, 0] as [number, number, number, number], area: 0,
+              })),
+            });
+            if (res.data.description) description = res.data.description;
+          }
+        }
+      } catch { /* cloud failure never breaks local analysis */ }
+    }
+
+    const merged = combineDetections(sources.map((s) => ({ engine: s.engine, objects: cleanObjects(s.objects) })));
+    const stable = stabilizeDetections(merged);
+    const scene = classifyScene(stable);
+    const relationships = deriveRelationships(stable);
+    const timestamp = Date.now();
+    const result: AnalysisResult = {
+      timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
+      status: "ok", ai: "ensemble",
+      engineLabel: `Ensemble · ${sources.length || 1} model${sources.length === 1 ? "" : "s"} (${sources.map((s) => s.engine).join(" + ") || "none ready"})`,
+      description,
+      frameW: canvas.width, frameH: canvas.height,
+      motion: null,
+      composites: deriveComposites(stable, relationships),
+    };
+    processSighting({ canvas, objects: stable, scene, timestamp, frameSharp: quality.sharp, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
+    return result;
+  }
+
   // cloud path (opt-in, explicit consent)
   if (isNemotronEnabled()) {
     try {
@@ -121,12 +185,12 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
         const res = await analyzeWithNemotron(dataUri, key);
         if (res.status === "ready" && res.data) {
           const analysis = res.data;
-          const objects = analysis.objects.map((o) => ({
+          const objects = cleanObjects(analysis.objects.map((o) => ({
             label: o.label,
             confidence: o.confidence,
             box: [0, 0, 0, 0] as [number, number, number, number], // boxes unknown; shown as scene context
             area: 0,
-          }));
+          })));
           const relationships = analysis.relationships.map((r) => ({
             subject: r.subject,
             predicate: r.predicate as Relationship["predicate"],
@@ -149,6 +213,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             quality,
             status: "ok",
             ai: "nemotron",
+            frameW: canvas.width, frameH: canvas.height,
             engineLabel: "Nemotron VL 120B · NVIDIA free",
             description: analysis.description,
             motion: null,
@@ -227,12 +292,13 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const result: AnalysisResult = {
       timestamp: Date.now(),
       sharp: quality.sharp,
-      objects: stable,
       scene,
       relationships,
       quality,
       status: "ok",
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
+      frameW: canvas.width, frameH: canvas.height,
+      objects: cleanObjects(stable),
       description: engineLabel.includes("Florence") ? florenceDescription : undefined,
       engineLabel,
       motion: null,
@@ -241,7 +307,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     processSighting({
       canvas: target,
-      objects: stable,
+      objects: cleanObjects(stable),
       scene,
       timestamp: result.timestamp,
       frameSharp: quality.sharp,

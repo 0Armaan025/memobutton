@@ -24,6 +24,10 @@ function makeObjectsStore(): MemoryStorage {
   const sightings = new Map<string, Sighting>();
   const corrections = new Map<string, Correction>();
   return {
+    async deleteObject(id) {
+      objs.delete(id);
+      for (const [k, v] of sightings) if (v.objectId === id) sightings.delete(k);
+    },
     async getObject(id) { return objs.get(id); },
     async putObject(obj) { objs.set(obj.objectId, obj); },
     async getAllObjects() { return [...objs.values()]; },

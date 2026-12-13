@@ -18,15 +18,40 @@ export function setAutoObserveEnabled(enabled: boolean): void {
 }
 
 // --- Local detection engine ---
-export type LocalEngine = "coco" | "owlvit" | "florence";
+export type LocalEngine = "coco" | "owlvit" | "florence" | "ensemble";
 const LOCAL_ENGINE_KEY = "memobutton:local-engine";
 
 export function getLocalEngine(): LocalEngine {
   try {
     const v = localStorage.getItem(LOCAL_ENGINE_KEY);
-    return v === "florence" || v === "owlvit" ? v : "coco";
-  } catch { return "coco"; }
+    return v === "florence" || v === "owlvit" || v === "coco" ? v : "ensemble";
+  } catch { return "ensemble"; }
 }
 export function setLocalEngine(engine: LocalEngine): void {
   try { localStorage.setItem(LOCAL_ENGINE_KEY, engine); } catch {}
+}
+
+// --- False-positive suppression ---
+const SUPPRESSED_KEY = "memobutton:suppressed-labels";
+export function getSuppressedLabels(): string[] {
+  try { return JSON.parse(localStorage.getItem(SUPPRESSED_KEY) ?? "[]"); } catch { return []; }
+}
+export function suppressLabel(label: string): void {
+  try {
+    const set = new Set(getSuppressedLabels());
+    set.add(label.toLowerCase().trim());
+    localStorage.setItem(SUPPRESSED_KEY, JSON.stringify([...set].slice(0, 60)));
+  } catch {}
+}
+export function unsuppressLabel(label: string): void {
+  try { localStorage.setItem(SUPPRESSED_KEY, JSON.stringify(getSuppressedLabels().filter((l) => l !== label.toLowerCase().trim()))); } catch {}
+}
+
+// --- Minimum confidence ---
+const MIN_CONF_KEY = "memobutton:min-confidence";
+export function getMinConfidence(): number {
+  try { const v = Number(localStorage.getItem(MIN_CONF_KEY)); return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.35; } catch { return 0.35; }
+}
+export function setMinConfidence(v: number): void {
+  try { localStorage.setItem(MIN_CONF_KEY, String(Math.max(0, Math.min(1, v)))); } catch {}
 }

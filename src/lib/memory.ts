@@ -50,6 +50,7 @@ export interface Correction {
 
 // Minimal storage interface — injectable for tests.
 export interface MemoryStorage {
+  deleteObject(objectId: string): Promise<void>;
   getObject(objectId: string): Promise<StoredObject | undefined>;
   putObject(obj: StoredObject): Promise<void>;
   getAllObjects(): Promise<StoredObject[]>;
@@ -81,6 +82,14 @@ async function getDB() {
 }
 
 const indexedDBStorage: MemoryStorage = {
+  async deleteObject(objectId) {
+    const db = await getDB();
+    const tx = db.transaction(["objects", "sightings", "corrections"], "readwrite");
+    await tx.objectStore("objects").delete(objectId);
+    const sightings = await tx.objectStore("sightings").index("by-objectId").getAllKeys(objectId);
+    for (const key of sightings) await tx.objectStore("sightings").delete(key);
+    return tx.done;
+  },
   async getObject(objectId) {
     const db = await getDB();
     return db.get("objects", objectId);
@@ -203,6 +212,11 @@ export async function getCorrections(): Promise<Correction[]> {
 
 export async function deleteAll(): Promise<void> {
   await storage.clear();
+}
+
+/** Permanently remove one object and its sightings. */
+export async function deleteObject(objectId: string): Promise<void> {
+  await storage.deleteObject(objectId);
 }
 
 /** Set an object's verification status only (no rename). */

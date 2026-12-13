@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { startCamera, stopCamera, pauseCamera, resumeCamera, switchFacing, captureFrame, attachVideo, onCameraState, type CameraState } from "@/lib/camera";
+import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, switchFacing, captureFrame, attachVideo, onCameraState, setCameraQuality, getCameraQuality, type CameraState, type FacingMode } from "@/lib/camera";
 import { Camera as CameraIcon, Pause, Play, SwitchCamera, Aperture, Loader2 } from "lucide-react";
 import { StatusDot } from "./ui";
 
@@ -11,6 +11,12 @@ export default function CameraFeed() {
   });
   const [captured, setCaptured] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"auto" | FacingMode>(() => {
+    try { const v = localStorage.getItem("memobutton:camera-mode"); return v === "front" || v === "rear" ? v : "auto"; } catch { return "auto"; }
+  });
+  const [quality, setQuality] = useState<"720p" | "1080p">(() => {
+    try { return localStorage.getItem("memobutton:camera-quality") === "1080p" ? "1080p" : "720p"; } catch { return "720p"; }
+  });
 
   useEffect(() => {
     const unsub = onCameraState(setState);
@@ -19,12 +25,28 @@ export default function CameraFeed() {
 
   useEffect(() => {
     if (videoRef.current) attachVideo(videoRef.current);
+    const q = getCameraQuality();
+    if (q.width >= 1920) setCameraQuality(1920, 1080);
   }, []);
+
+  function setCameraMode(next: "auto" | FacingMode) {
+    setMode(next);
+    try { localStorage.setItem("memobutton:camera-mode", next); } catch {}
+  }
+
+  function setQualityMode(next: "720p" | "1080p") {
+    setQuality(next);
+    try { localStorage.setItem("memobutton:camera-quality", next); } catch {}
+    if (next === "1080p") setCameraQuality(1920, 1080);
+    else setCameraQuality(1280, 720);
+  }
 
   async function handleStart(facing?: "front" | "rear") {
     setBusy(true);
     try {
-      await startCamera(facing ?? state.facing);
+      if (facing) await startCamera(facing);
+      else if (mode === "auto") await startCameraAuto();
+      else await startCamera(mode);
     } catch {
       // error surfaced through state
     } finally {
@@ -39,6 +61,7 @@ export default function CameraFeed() {
     setBusy(true);
     try {
       const next = state.facing === "rear" ? "front" : "rear";
+      setCameraMode(next);
       await switchFacing(next as "front" | "rear");
     } catch {
       // surfaced via state
@@ -116,6 +139,32 @@ export default function CameraFeed() {
           {state.facing.toUpperCase()}
           {state.resolution ? ` · ${state.resolution.width}×${state.resolution.height}` : ""}
         </span>
+      </div>
+
+      {/* camera modes */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--panel)] px-3 py-2">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted-2)]">Camera</span>
+        {(["auto", "front", "rear"] as const).map((m) => (
+          <button
+            key={m}
+            onClick={() => setCameraMode(m)}
+            disabled={isActive}
+            className={"rounded-lg px-2.5 py-1 text-[11px] font-bold capitalize transition disabled:opacity-50 " + (mode === m ? "bg-[var(--accent)] text-[#0b0d12]" : "bg-[var(--panel-3)] text-[var(--muted)]")}
+          >
+            {m}
+          </button>
+        ))}
+        <span className="ml-auto text-[10px] font-bold uppercase tracking-widest text-[var(--muted-2)]">Quality</span>
+        {(["720p", "1080p"] as const).map((q) => (
+          <button
+            key={q}
+            onClick={() => setQualityMode(q)}
+            disabled={isActive}
+            className={"rounded-lg px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 " + (quality === q ? "bg-[var(--accent)] text-[#0b0d12]" : "bg-[var(--panel-3)] text-[var(--muted)]")}
+          >
+            {q}
+          </button>
+        ))}
       </div>
 
       <div className="flex items-center gap-2 border-t border-[var(--line)] bg-[var(--panel-2)] p-2.5">

@@ -2,9 +2,9 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { EmptyState, Pill, Skeleton as Skel, StatusDot } from "@/components/ui";
-import { getAllObjects, getObject, type StoredObject } from "@/lib/memory";
+import { getAllObjects, getObject, deleteObject, type StoredObject } from "@/lib/memory";
 import { searchMemories, honestNotFoundAnswer, type SearchableObject, type SearchResult } from "@/lib/search";
-import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch, Sparkles } from "lucide-react";
+import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch, Sparkles, Trash2 } from "lucide-react";
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -13,6 +13,7 @@ function formatTime(ts: number): string {
 function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack: () => void; onClose?: () => void }) {
   const [obj, setObj] = useState<StoredObject | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,8 +96,22 @@ function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack:
         </section>
       )}
 
-      {onClose && (
-        <button onClick={onClose} className="btn btn-secondary w-full">Close detail</button>
+      <div className="flex gap-2">
+        <button onClick={() => setConfirmDelete((v) => !v)} className="btn btn-secondary flex-1 !text-red-300" style={{ borderColor: "rgba(248,113,113,0.3)" }}>
+          <Trash2 className="h-4 w-4" /> Remove this object
+        </button>
+        {onClose && <button onClick={onClose} className="btn btn-secondary">Close</button>}
+      </div>
+      {confirmDelete && (
+        <p className="rounded-xl border border-red-900/50 bg-red-950/40 p-3 text-xs text-red-200">
+          This permanently deletes "{obj.name}" and all its sightings.
+          <button
+            onClick={async () => { await deleteObject(obj.objectId); onBack(); }}
+            className="btn btn-danger mt-2 w-full text-xs"
+          >
+            Confirm permanent delete
+          </button>
+        </p>
       )}
     </div>
   );

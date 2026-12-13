@@ -13,17 +13,19 @@ export default function SceneCard({
   description,
   composites = [],
   objects = [],
+  onReportFalse,
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
-  ai?: "nemotron" | "local" | "owlvit" | "florence";
+  ai?: "nemotron" | "local" | "owlvit" | "florence" | "ensemble";
   engineLabel?: string;
   description?: string;
   composites?: CompositeEntity[];
   objects?: Array<{ label: string; confidence: number }>;
+  onReportFalse?: (label: string) => void;
 }) {
   const isCloud = ai === "nemotron";
-  const isOwl = ai === "owlvit" || ai === "florence";
+  const isOwl = ai === "owlvit" || ai === "florence" || ai === "ensemble";
   return (
     <div className="card p-4 md:p-5">
       <div className="flex items-center justify-between gap-3">
@@ -72,11 +74,19 @@ export default function SceneCard({
           <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">
             <ZoomIn className="h-3.5 w-3.5" /> All detected objects ({objects.length})
           </p>
+          {onReportFalse && <p className="mb-2 text-[10px] text-[var(--muted-2)]">Tap a label to mark it as a false detection and hide it.</p>}
           <ul className="flex flex-wrap gap-1.5">
             {objects.slice(0, 30).map((o, i) => (
-              <li key={i} className="chip">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: o.confidence >= 0.8 ? "var(--accent)" : o.confidence >= 0.5 ? "#fbbf24" : "#8b93a7" }} />
-                {o.label} <span className="text-[var(--muted-2)]">{Math.round(o.confidence * 100)}%</span>
+              <li key={i}>
+                <button
+                  onClick={() => onReportFalse?.(o.label)}
+                  title={onReportFalse ? `Report "${o.label}" as a false detection` : undefined}
+                  className="chip transition hover:!border-red-900 hover:!text-red-300"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: o.confidence >= 0.8 ? "var(--accent)" : o.confidence >= 0.5 ? "#fbbf24" : "#8b93a7" }} />
+                  {o.label} <span className="text-[var(--muted-2)]">{Math.round(o.confidence * 100)}%</span>
+                  {onReportFalse && <span className="ml-0.5 text-[var(--muted-2)]">✕</span>}
+                </button>
               </li>
             ))}
           </ul>

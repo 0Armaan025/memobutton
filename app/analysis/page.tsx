@@ -11,6 +11,7 @@ import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkle
 import { getModelName } from "@/lib/detect";
 import { isAutoObserveEnabled } from "@/lib/settings";
 import { hasConsent } from "@/components/ConsentGate";
+import { suppressLabel } from "@/lib/settings";
 
 export default function AnalysisPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -18,6 +19,7 @@ export default function AnalysisPage() {
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [observing, setObserving] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = onCameraState(setCam);
@@ -107,10 +109,10 @@ export default function AnalysisPage() {
               autoPlay
               playsInline
               muted
-              className="absolute inset-0 h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full object-contain"
               style={{ transform: cam.facing === "front" ? "scaleX(-1)" : undefined }}
             />
-            {observing && analysis && <Overlay objects={analysis.objects} frameRef={videoRef} />}
+            {observing && analysis && <Overlay objects={analysis.objects} frameW={analysis.frameW} frameH={analysis.frameH} />}
 
             {!isActive && !isPaused && !starting && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-center px-6">
@@ -196,7 +198,9 @@ export default function AnalysisPage() {
             <p className="mt-2 text-xs font-semibold">{drift ? "Camera moving — paused" : motion > 0.2 ? "Slight movement — detecting" : "Stable"} <span className="text-[var(--muted)]">· {Math.round(motion * 100)}%</span></p>
           </div>
 
-          {analysis && <SceneCard
+          {notice && <p className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">{notice}</p>}
+
+      {analysis && <SceneCard
             scene={analysis.scene}
             relationships={analysis.relationships}
             ai={analysis.ai}
@@ -204,6 +208,11 @@ export default function AnalysisPage() {
             description={analysis.description}
             composites={analysis.composites}
             objects={analysis.objects}
+            onReportFalse={(label) => {
+              suppressLabel(label);
+              setNotice(`Hidden "${label}" — it will no longer be detected. Undo in Settings.`);
+              setTimeout(() => setNotice(null), 5000);
+            }}
           />}
 
         </div>

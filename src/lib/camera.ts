@@ -34,6 +34,17 @@ const state: CameraState = {
 let stream: MediaStream | null = null;
 let video: HTMLVideoElement | null = null;
 let stopArmed = false;
+let preferredWidth = 1280;
+let preferredHeight = 720;
+
+/** Set capture quality (720p / 1080p). Applied on next camera start. */
+export function setCameraQuality(width: number, height: number): void {
+  preferredWidth = width;
+  preferredHeight = height;
+}
+export function getCameraQuality(): { width: number; height: number } {
+  return { width: preferredWidth, height: preferredHeight };
+}
 
 function emit() {
   for (const fn of listeners) fn({ ...state });
@@ -63,7 +74,7 @@ export async function startCamera(facing: FacingMode = "rear"): Promise<MediaStr
   emit();
 
   const mode = toBrowserFacingMode(facing);
-  const videoBase: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const videoBase: MediaTrackConstraints = { width: { ideal: preferredWidth }, height: { ideal: preferredHeight } };
 
   try {
     // "ideal" (not "exact") so phones without the requested camera still open
@@ -88,6 +99,40 @@ export async function startCamera(facing: FacingMode = "rear"): Promise<MediaStr
     const granted = track?.getSettings?.().facingMode;
     state.facing = granted === "user" ? "front" : granted === "environment" ? "rear" : facing;
 
+    state.status = "active";
+    state.active = true;
+    state.error = null;
+    attachVideoToStream();
+    readSettings();
+    emit();
+    return stream;
+  } catch (err: any) {
+    state.status = "error";
+    state.active = false;
+    state.error = friendlyError(err);
+    emit();
+    throw err;
+  }
+}
+
+/** Start with no facing constraint — let the device pick its default camera. */
+export async function startCameraAuto(): Promise<MediaStream> {
+  return startCameraWithFacing(null);
+}
+
+async function startCameraWithFacing(facing: FacingMode | null): Promise<MediaStream> {
+  if (facing) return startCamera(facing);
+  state.status = "starting";
+  state.error = null;
+  emit();
+  try {
+    const next = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: preferredWidth }, height: { ideal: preferredHeight } }, audio: false,
+    });
+    stopStream();
+    stream = next;
+    const settings = next.getVideoTracks()[0]?.getSettings?.();
+    state.facing = settings?.facingMode === "user" ? "front" : settings?.facingMode === "environment" ? "rear" : "rear";
     state.status = "active";
     state.active = true;
     state.error = null;
