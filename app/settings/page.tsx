@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, type LocalEngine } from "@/lib/settings";
+import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
 import { Settings, ShieldCheck, Download, Trash2, RotateCw, Camera, Sparkles, KeyRound, Zap, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -19,6 +20,9 @@ export default function SettingsPage() {
   const [recIndicator, setRecIndicator] = useState(true);
   const [autoObserve, setAutoObserve] = useState(false);
   const [localEngine, setEngine] = useState<LocalEngine>("coco");
+  const [flStatus, setFlStatus] = useState<ReturnType<typeof getFlorenceStatus>>("idle");
+  const [flProgress, setFlProgress] = useState<FlorenceProgress | null>(null);
+  const [flError, setFlError] = useState<string | null>(null);
 
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
@@ -27,6 +31,9 @@ export default function SettingsPage() {
     setRecIndicator(isRecIndicatorEnabled());
     setAutoObserve(isAutoObserveEnabled());
     setEngine(getLocalEngine());
+    setFlStatus(getFlorenceStatus());
+    setFlProgress(getFlorenceProgress());
+    setFlError(getFlorenceError());
   }, []);
 
   function toggleNemotron(on: boolean) {
@@ -70,6 +77,18 @@ export default function SettingsPage() {
     setMessage("Refreshed.");
   }
 
+  async function handleLoadFlorence() {
+    setFlStatus("loading");
+    setFlError(null);
+    const ok = await loadFlorence((p) => setFlProgress({ ...p }));
+    setFlStatus(getFlorenceStatus());
+    setFlError(getFlorenceError());
+    if (ok) {
+      setMessage("Florence-2 ready — select it as the local engine and open the Live tab.");
+      setTimeout(() => setMessage(null), 6000);
+    }
+  }
+
   function toggleRecIndicator(on: boolean) {
     setRecIndicator(on); setRecIndicatorEnabled(on);
   }
@@ -106,6 +125,7 @@ export default function SettingsPage() {
           {([
             { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest. 80 common classes. Runs instantly, offline, tiny download.", badge: "Fast · offline" },
             { id: "owlvit", title: "OWL-ViT (open vocabulary)", desc: "Finds wallets, keys, headphones, books, shelves — anything you describe. Local, no key. First load ~184MB, then cached.", badge: "Best local detail" },
+            { id: "florence", title: "Florence-2 (best local)", desc: "Microsoft vision-language model: dense detection with boxes + minute-detail caption + phrase grounding. Local, no key. ~103MB, load it below first.", badge: "Strongest local" },
             { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene + relationship reasoning and minute detail. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },
           ] as const).map((e) => {
             const active = e.id === "nemotron" ? nemotronOn : localEngine === e.id;
@@ -129,6 +149,31 @@ export default function SettingsPage() {
           })}
         </div>
         <p className="mt-2 text-[10px] text-[var(--muted-2)]">If Nemotron is on, it takes priority. If it fails or is off, the selected local engine takes over automatically.</p>
+      </Card>
+
+      {/* Florence model manager — explicit load time */}
+      <Card className="mb-3 p-4 md:col-span-2 lg:col-span-3">
+        <h2 className="flex items-center gap-2 text-sm font-bold"><Zap className="h-4 w-4 text-[var(--accent)]" /> Local model manager</h2>
+        <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+          Florence-2 downloads once onto your device (~103MB quantized) and is cached. We wait for it to finish before analysis — take your time, keep this screen open.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button onClick={handleLoadFlorence} disabled={flStatus === "loading" || flStatus === "ready"} className="btn btn-primary text-xs">
+            {flStatus === "loading" ? "Downloading…" : flStatus === "ready" ? "Loaded ✓" : flStatus === "error" ? "Retry download" : "Download & load Florence-2"}
+          </button>
+          <Pill tone={flStatus === "ready" ? "good" : flStatus === "loading" ? "warn" : flStatus === "error" ? "bad" : "neutral"}>
+            {flStatus === "ready" ? "READY" : flStatus === "loading" ? "LOADING" : flStatus === "error" ? "ERROR" : "NOT LOADED"}
+          </Pill>
+        </div>
+        {flProgress && flStatus === "loading" && (
+          <div className="mt-3">
+            <div className="h-2 overflow-hidden rounded-full bg-[var(--panel-3)]">
+              <div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${Math.max(2, Math.round((flProgress.progress ?? (flProgress.total ? flProgress.loaded / flProgress.total : 0)) * 100))}%` }} />
+            </div>
+            <p className="mt-1 truncate text-[10px] text-[var(--muted)]">{flProgress.file} · {flProgress.status}</p>
+          </div>
+        )}
+        {flError && <p className="mt-2 text-xs text-red-300">{flError}</p>}
       </Card>
 
       {/* settings grid */}

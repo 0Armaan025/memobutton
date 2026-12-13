@@ -12,7 +12,8 @@ import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDat
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine } from "./settings";
-import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
+import { detectOpenVocabulary, getOwlError } from "./owlvit";
+import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
 
@@ -24,7 +25,7 @@ export interface AnalysisResult {
   relationships: Relationship[];
   quality: FrameQuality | null;
   status: "ok" | "blurry" | "error";
-  ai: "nemotron" | "local" | "owlvit";
+  ai: "nemotron" | "local" | "owlvit" | "florence";
   engineLabel: string;
   description?: string;
   composites: CompositeEntity[];
@@ -175,8 +176,23 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let status: "ready" | "loading" | "error" = "ready";
     let error: string | undefined;
     let engineLabel = "TensorFlow COCO-SSD · mobilenet v2";
+    let florenceDescription: string | undefined;
 
-    if (getLocalEngine() === "owlvit") {
+    if (getLocalEngine() === "florence") {
+      const fl = await analyzeWithFlorence(target);
+      objects = fl.objects;
+      florenceDescription = fl.description || undefined;
+      status = fl.status === "error" ? "error" : "ready";
+      error = fl.error;
+      engineLabel = fl.status === "ready" ? "Florence-2 · local VLM (dense detection)"
+        : fl.status === "loading" ? "Florence-2 · still loading…"
+        : "Florence-2 not loaded — load in Settings";
+      if (fl.status !== "ready" || !objects.length) {
+        const fallback = await detectObjects(target);
+        objects = fallback.objects;
+        engineLabel = "TensorFlow COCO-SSD · fallback";
+      }
+    } else if (getLocalEngine() === "owlvit") {
       const owl = await detectOpenVocabulary(target);
       objects = owl.objects;
       status = owl.status === "error" ? "error" : "ready";
@@ -216,7 +232,8 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       relationships,
       quality,
       status: "ok",
-      ai: getLocalEngine() === "owlvit" ? "owlvit" : "local",
+      ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
+      description: engineLabel.includes("Florence") ? florenceDescription : undefined,
       engineLabel,
       motion: null,
       composites: deriveComposites(stable, relationships),

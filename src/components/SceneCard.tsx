@@ -16,14 +16,14 @@ export default function SceneCard({
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
-  ai?: "nemotron" | "local" | "owlvit";
+  ai?: "nemotron" | "local" | "owlvit" | "florence";
   engineLabel?: string;
   description?: string;
   composites?: CompositeEntity[];
   objects?: Array<{ label: string; confidence: number }>;
 }) {
   const isCloud = ai === "nemotron";
-  const isOwl = ai === "owlvit";
+  const isOwl = ai === "owlvit" || ai === "florence";
   return (
     <div className="card p-4 md:p-5">
       <div className="flex items-center justify-between gap-3">

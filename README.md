@@ -94,3 +94,8 @@ camera → frame quality assessment → frame selection → COCO-SSD detection
 ## Status
 
 Stage 1–5 implemented end-to-end (camera, detection, scene, memory, search). Stage 6 (personal learning) partially implemented. Stage 4 motion/tracking: frame-quality gating + identity matching across frames is in; IMU/optical-flow/multi-angle viewpoint tracking is not yet implemented.
+
+
+## Local model manager
+
+Settings → "Local model manager" lets you explicitly download & load **Florence-2-base-ft** (~103MB quantized, cached by the browser) before using it. It shows download progress and retries on failure. Then select Florence-2 in "Which AI is analyzing?" — it gives dense object detection with boxes plus a minute-detail caption, fully on-device. COCO-SSD is the instant fallback if the model is not loaded or fails.

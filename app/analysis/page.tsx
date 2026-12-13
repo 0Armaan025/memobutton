@@ -74,7 +74,7 @@ export default function AnalysisPage() {
   const isActive = cam.status === "active";
   const isPaused = cam.status === "paused";
   const isCloud = analysis?.ai === "nemotron";
-  const isOwl = analysis?.ai === "owlvit";
+  const isOwl = analysis?.ai === "owlvit" || analysis?.ai === "florence";
   const tfModel = getModelName();
   const drift = analysis?.motion?.viewpointDrift;
   const motion = analysis?.motion?.motion ?? 0;

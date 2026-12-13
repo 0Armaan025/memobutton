@@ -18,11 +18,14 @@ export function setAutoObserveEnabled(enabled: boolean): void {
 }
 
 // --- Local detection engine ---
-export type LocalEngine = "coco" | "owlvit";
+export type LocalEngine = "coco" | "owlvit" | "florence";
 const LOCAL_ENGINE_KEY = "memobutton:local-engine";
 
 export function getLocalEngine(): LocalEngine {
-  try { return localStorage.getItem(LOCAL_ENGINE_KEY) === "owlvit" ? "owlvit" : "coco"; } catch { return "coco"; }
+  try {
+    const v = localStorage.getItem(LOCAL_ENGINE_KEY);
+    return v === "florence" || v === "owlvit" ? v : "coco";
+  } catch { return "coco"; }
 }
 export function setLocalEngine(engine: LocalEngine): void {
   try { localStorage.setItem(LOCAL_ENGINE_KEY, engine); } catch {}
