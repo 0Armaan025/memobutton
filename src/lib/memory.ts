@@ -36,6 +36,7 @@ export interface Sighting {
   imageBlob: Blob | null;
   relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }>;
   signature?: { color: ColorSignature; relativeArea: number };
+  ocrText?: string;
   heuristic: boolean;
 }
 

@@ -9,7 +9,7 @@ export interface SearchableObject {
   lastSeenTimestamp: number;
   lastSeenScene: string;
   lastLocations: string[];
-  history: Array<{ timestamp: number; sceneLabel: string; relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }> }>;
+  history: Array<{ timestamp: number; sceneLabel: string; ocrText?: string; relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }> }>;
 }
 
 export interface SearchResult {
@@ -83,7 +83,8 @@ export function searchMemories(query: string, objects: SearchableObject[], now: 
     const name = o.name.toLowerCase();
     const label = o.label.toLowerCase();
     const scene = (o.lastSeenScene || "").toLowerCase();
-    const allTones = `${name} ${label} ${scene}`;
+    const ocrAll = (o.history ?? []).map((h) => h.ocrText ?? "").join(" ").toLowerCase();
+    const toneWords = `${name} ${label} ${scene} ${ocrAll}`.split(/\s+/).filter((w) => w.length >= 2);
 
     const nameTokens = name.split(/\s+/);
     const labelTokens = label.split(/\s+/);
@@ -98,7 +99,7 @@ export function searchMemories(query: string, objects: SearchableObject[], now: 
     // token overlap scoring
     let matched = 0;
     for (const t of tokens) {
-      if (allTones.split(/\s+/).some((x) => x === t || x.includes(t) || t.includes(x))) matched++;
+      if (toneWords.some((x) => x === t || x.includes(t) || t.includes(x))) matched++;
     }
     if (matched === 0) continue;
 

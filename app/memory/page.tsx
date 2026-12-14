@@ -148,7 +148,7 @@ function MemoryContent() {
       lastSeenTimestamp: o.lastSeenTimestamp,
       lastSeenScene: o.lastSeenScene,
       lastLocations: o.lastLocations,
-      history: o.history.map((h) => ({ timestamp: h.timestamp, sceneLabel: h.sceneLabel, relationships: h.relationships })),
+      history: o.history.map((h) => ({ timestamp: h.timestamp, sceneLabel: h.sceneLabel, ocrText: h.ocrText, relationships: h.relationships })),
     }));
     setResultIds(searchMemories(q, srch));
   }, [query, objects]);

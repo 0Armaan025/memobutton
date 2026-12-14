@@ -3,7 +3,8 @@ import { type SceneAnalysis } from "@/lib/scene";
 import { type Relationship } from "@/lib/relationships";
 import type { CompositeEntity } from "@/lib/reasoning";
 import { ConfidenceRing, Pill } from "./ui";
-import { Sparkles, Brain, Layers, ZoomIn } from "lucide-react";
+import { useState } from "react";
+import { Sparkles, Brain, Layers, ZoomIn, ScanText, Copy, Check } from "lucide-react";
 
 export default function SceneCard({
   scene,
@@ -14,6 +15,8 @@ export default function SceneCard({
   composites = [],
   objects = [],
   onReportFalse,
+  ocrText,
+  ocrWords = 0,
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
@@ -23,7 +26,10 @@ export default function SceneCard({
   composites?: CompositeEntity[];
   objects?: Array<{ label: string; confidence: number }>;
   onReportFalse?: (label: string) => void;
+  ocrText?: string;
+  ocrWords?: number;
 }) {
+  const [copied, setCopied] = useState(false);
   const isCloud = ai === "nemotron";
   const isOwl = ai === "owlvit" || ai === "florence" || ai === "ensemble";
   return (
@@ -90,6 +96,31 @@ export default function SceneCard({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {ocrText !== undefined && (
+        <div className="mt-4 border-t border-[var(--line)] pt-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+              <ScanText className="h-3.5 w-3.5" /> Text read in frame (OCR){ocrWords ? ` · ${ocrWords} words` : ""}
+            </p>
+            {ocrText && (
+              <button
+                onClick={async () => {
+                  try { await navigator.clipboard.writeText(ocrText); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch {}
+                }}
+                className="chip transition hover:!border-[var(--accent)] hover:!text-[var(--accent)]"
+              >
+                {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {copied ? "Copied" : "Copy"}
+              </button>
+            )}
+          </div>
+          {ocrText ? (
+            <p className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[var(--line)] bg-black/30 p-3 text-xs leading-relaxed">{ocrText}</p>
+          ) : (
+            <p className="text-xs text-[var(--muted)]">No readable text in this frame yet — point the camera at printed text, labels or book covers.</p>
+          )}
         </div>
       )}
 

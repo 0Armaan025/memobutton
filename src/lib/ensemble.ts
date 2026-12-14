@@ -60,3 +60,11 @@ export function combineDetections(sources: ModelDetections[], max = 40): Ensembl
     .sort((a, b) => b.agreement - a.agreement || b.confidence - a.confidence)
     .slice(0, max);
 }
+
+/** Rescale boxes between two frame sizes (video thumbnail -> full frame). */
+export function scaleDetections(objects: DetectedObject[], sx: number, sy: number): DetectedObject[] {
+  return objects.map((o) => {
+    const box: [number, number, number, number] = [o.box[0] * sx, o.box[1] * sy, o.box[2] * sx, o.box[3] * sy];
+    return { ...o, box, area: box[2] * box[3] };
+  });
+}

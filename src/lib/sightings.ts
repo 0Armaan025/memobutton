@@ -33,6 +33,7 @@ export interface AnalysisInput {
   scene: SceneAnalysis;
   timestamp: number;
   frameSharp: boolean;
+  ocrText?: string;
   relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }>;
 }
 
@@ -130,6 +131,7 @@ export async function processSighting(input: AnalysisInput): Promise<ProcessedSi
       imageBlob: evidenceBlob(input.canvas),
       relationships: input.relationships,
       signature: { color, relativeArea: relArea },
+      ocrText: input.ocrText || undefined,
       heuristic: true,
     };
 

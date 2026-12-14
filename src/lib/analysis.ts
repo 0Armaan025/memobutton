@@ -11,9 +11,12 @@ import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
-import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
+import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
 import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
-import { combineDetections, type ModelDetections } from "./ensemble";
+import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
+import { recognizeText } from "./ocr";
+import { enhanceCanvas } from "./enhance";
+import { releaseCanvas } from "./frameLifecycle";
 import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import type { Sighting } from "./memory";
@@ -34,6 +37,10 @@ export interface AnalysisResult {
   composites: CompositeEntity[];
   error?: string;
   busy: boolean;
+  ocrText?: string;
+  ocrWords: number;
+  ocrBusy: boolean;
+  enhanced: boolean;
   motion: MotionReading | null;
 }
 
@@ -47,6 +54,10 @@ let analyzing = false;
 const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; description?: string }>();
 let ensembleTurn = 0;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
+let ocrRunning = false;
+let lastOcrRun = 0;
+let lastOcrText: string | undefined;
+let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
 
 const ANALYZE_INTERVAL = 900; // ms between detections
@@ -105,6 +116,10 @@ async function tick() {
           busy: analyzing,
           frameW: latest?.frameW ?? canvas.width,
           frameH: latest?.frameH ?? canvas.height,
+          ocrText: latest?.ocrText ?? lastOcrText,
+          ocrWords: latest?.ocrWords ?? lastOcrWords,
+          ocrBusy: ocrRunning,
+          enhanced: latest?.enhanced ?? false,
           motion,
           composites: latest?.composites ?? [],
         };
@@ -116,7 +131,29 @@ async function tick() {
         // starves it — only violent motion pauses analysis.
         const interval = getLocalEngine() === "ensemble" ? 6000 : ANALYZE_INTERVAL;
         const usableMotion = motion.motion < 0.85;
-        if (quality.sharp && usableMotion && !analyzing && now - lastAnalyze >= interval) {
+        // Mildly blurry frames are enhanced (unsharp mask) and analysed;
+        // only severe blur is skipped.
+        const usableFrame = quality.sharp || quality.laplacianVariance >= 12;
+        if (quality.sharp && getOcrEnabled() && !ocrRunning && now - lastOcrRun >= 7000) {
+          lastOcrRun = now;
+          ocrRunning = true;
+          const ocrCanvas = captureFrame(1024, 576) ?? canvas;
+          void recognizeText(ocrCanvas)
+            .then((res) => {
+              lastOcrText = res.text || undefined;
+              lastOcrWords = res.words.length;
+              if (latest) {
+                latest = { ...latest, ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: false };
+                onResult?.(latest);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              ocrRunning = false;
+              releaseCanvas(ocrCanvas); // temporary frame deleted after use
+            });
+        }
+        if (usableFrame && usableMotion && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
           analyzing = true;
           try {
@@ -132,6 +169,7 @@ async function tick() {
             analyzing = false;
           }
         }
+        releaseCanvas(canvas); // quality thumbnail lived only in RAM
       }
     }
   }
@@ -146,12 +184,14 @@ function cleanObjects(objects: DetectedObject[]): DetectedObject[] {
 }
 
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
+  const enhanced = !quality.sharp && quality.laplacianVariance >= 12;
   // ENSEMBLE — every LOADED model, one heavy engine per cycle on rotation.
   // COCO-SSD runs fresh every cycle; OWL-ViT / Florence-2 / Nemotron rotate,
   // each reusing its previous detections for one cycle. Yields between models
   // so the UI stays responsive.
   if (getLocalEngine() === "ensemble") {
     const target = captureFrame(768, 432) ?? canvas;
+    if (enhanced) enhanceCanvas(target);
     const byEngine = new Map<string, DetectedObject[]>();
     let description: string | undefined;
 
@@ -216,10 +256,12 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
         : "Ensemble · load models in Settings",
       description,
       frameW: target.width, frameH: target.height,
+      ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
       motion: null,
       composites: deriveComposites(stable, relationships),
     };
-    processSighting({ canvas: target, objects: stable, scene, timestamp, frameSharp: quality.sharp, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
+    await processSighting({ canvas: target, objects: stable, scene, timestamp, frameSharp: quality.sharp, ocrText: lastOcrText, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
+    releaseCanvas(target); // temporary frame deleted after use; record kept
     return result;
   }
 
@@ -261,6 +303,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             status: "ok",
             ai: "nemotron", busy: false,
             frameW: canvas.width, frameH: canvas.height,
+            ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
             engineLabel: "Nemotron VL 120B · NVIDIA free",
             description: analysis.description,
             motion: null,
@@ -270,7 +313,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             ].filter((c, i, arr) => arr.findIndex((x) => x.label === c.label) === i),
           };
           // feed memory pipeline — cloud path
-          processCloudSighting(canvas, analysis, timestamp).catch(() => {});
+          await processCloudSighting(canvas, analysis, timestamp, lastOcrText).catch(() => {});
           return result;
         }
         // fall through to local on failure (rate limit, error, timeout)
@@ -284,6 +327,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
   try {
     const big = captureFrame(1280, 720);
     const target = big ?? canvas;
+    if (enhanced) enhanceCanvas(target);
     let objects: DetectedObject[] = [];
     let status: "ready" | "loading" | "error" = "ready";
     let error: string | undefined;
@@ -325,6 +369,23 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       error = coco.error;
     }
 
+    // VIDEO + IMAGE fusion: run the detector on the live video thumbnail and
+    // on the full captured image, then merge by agreement (rescaled boxes).
+    if (target !== canvas) {
+      try {
+        const videoRaw = await detectObjects(canvas);
+        if (videoRaw.objects.length) {
+          const scaled = scaleDetections(videoRaw.objects, target.width / Math.max(canvas.width, 1), target.height / Math.max(canvas.height, 1));
+          objects = combineDetections([
+            { engine: "video", objects: scaled },
+            { engine: "image", objects },
+          ]).map((o) => ({ ...o }));
+          engineLabel = `${engineLabel} · video+image fusion`;
+        }
+      } catch { /* fusion is best-effort */ }
+      await yieldToUi();
+    }
+
     if (status === "error" && !objects.length) {
       return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [] };
     }
@@ -345,6 +406,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       status: "ok", busy: false,
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
       frameW: target.width, frameH: target.height,
+      ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
       objects: cleanObjects(stable),
       description: engineLabel.includes("Florence") ? florenceDescription : undefined,
       engineLabel,
@@ -352,14 +414,16 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       composites: deriveComposites(stable, relationships),
     };
 
-    processSighting({
+    await processSighting({
       canvas: target,
+      ocrText: lastOcrText,
       objects: cleanObjects(stable),
       scene,
       timestamp: result.timestamp,
       frameSharp: quality.sharp,
       relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })),
     }).catch(() => {});
+    releaseCanvas(target); // temporary frame deleted after use; record kept
 
     return result;
   } catch (err: any) {

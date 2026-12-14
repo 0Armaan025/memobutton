@@ -213,9 +213,14 @@ export default function AnalysisPage() {
               Analysis error: {analysis.error ?? "unknown"} — memory still updates on sharp frames.
             </p>
           )}
-          {analysis?.quality && !analysis.quality.sharp && !drift && (
+          {analysis?.enhanced && (
+            <p className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">
+              <StatusDot tone="accent" /> Frame was shaky — enhanced (unsharp mask) before analysis.
+            </p>
+          )}
+          {analysis?.quality && analysis.quality.laplacianVariance < 12 && !drift && (
             <p className="flex items-center gap-2 rounded-xl border border-amber-900/50 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-300">
-              <StatusDot tone="amber" /> Frame too blurry — detection paused until the camera stabilizes.
+              <StatusDot tone="amber" /> Frame too blurry even after enhancement — hold steadier for a clearer shot.
             </p>
           )}
         </div>
@@ -262,6 +267,8 @@ export default function AnalysisPage() {
             description={analysis.description}
             composites={analysis.composites}
             objects={analysis.objects}
+            ocrText={analysis.ocrText}
+            ocrWords={analysis.ocrWords}
             onReportFalse={(label) => {
               suppressLabel(label);
               setNotice(`Hidden "${label}" — it will no longer be detected. Undo in Settings.`);

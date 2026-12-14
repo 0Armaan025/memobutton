@@ -31,7 +31,8 @@ function dataUriToBlob(uri: string): Blob | null {
 export async function processCloudSighting(
   canvas: HTMLCanvasElement,
   analysis: NemotronSceneAnalysis,
-  timestamp: number
+  timestamp: number,
+  ocrText?: string
 ): Promise<CloudSightingResult[]> {
   const stored = await getAllObjects();
   const results: CloudSightingResult[] = [];
@@ -94,6 +95,7 @@ export async function processCloudSighting(
       sceneLabel: analysis.scene.label,
       imageBlob: evidence,
       relationships: analysis.relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })),
+      ocrText: ocrText || undefined,
       heuristic: false,
     };
 

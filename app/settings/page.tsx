@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
-import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, type LocalEngine } from "@/lib/settings";
+import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, getOcrEnabled, setOcrEnabled, type LocalEngine } from "@/lib/settings";
 import { getOwlStatus, loadOwlVit } from "@/lib/owlvit";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
@@ -27,6 +27,7 @@ export default function SettingsPage() {
   const [owlUiStatus, setOwlUiStatus] = useState<string>("idle");
   const [suppressed, setSuppressed] = useState<string[]>([]);
   const [minConf, setMinConf] = useState(0.35);
+  const [ocrOn, setOcrOn] = useState(true);
 
   useEffect(() => {
     getObjectCount().then(setCount).catch(() => setCount(0));
@@ -41,6 +42,7 @@ export default function SettingsPage() {
     setOwlUiStatus(getOwlStatus());
     setSuppressed(getSuppressedLabels());
     setMinConf(getMinConfidence());
+    setOcrOn(getOcrEnabled());
   }, []);
 
   function toggleNemotron(on: boolean) {
@@ -93,6 +95,7 @@ export default function SettingsPage() {
     setOwlUiStatus(getOwlStatus());
     setSuppressed(getSuppressedLabels());
     setMinConf(getMinConfidence());
+    setOcrOn(getOcrEnabled());
     if (ok) {
       setMessage("Florence-2 ready — select it as the local engine and open the Live tab.");
       setTimeout(() => setMessage(null), 6000);
@@ -232,7 +235,17 @@ export default function SettingsPage() {
             <span className="text-[10px] text-[var(--muted-2)]">Raise it if you see false detections (e.g. a photo of a person being called a person).</span>
           </label>
           <div>
-            <p className="text-xs text-[var(--muted)]">Hidden labels (false detections)</p>
+            <label className="flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
+              <span>Read text in frames (OCR, on-device)</span>
+              <input
+                type="checkbox"
+                checked={ocrOn}
+                onChange={(e) => { setOcrOn(e.target.checked); setOcrEnabled(e.target.checked); }}
+                className="h-5 w-5 shrink-0 accent-[#5eead4]"
+              />
+            </label>
+            <p className="mt-1 text-[10px] text-[var(--muted-2)]">Runs every few seconds on sharp frames. First use downloads the English model (~10MB, cached).</p>
+            <p className="mt-3 text-xs text-[var(--muted)]">Hidden labels (false detections)</p>
             {suppressed.length === 0 ? (
               <p className="mt-1 text-[10px] text-[var(--muted-2)]">None. Tap an object label on the Live tab to hide it.</p>
             ) : (

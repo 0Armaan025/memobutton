@@ -55,3 +55,12 @@ export function getMinConfidence(): number {
 export function setMinConfidence(v: number): void {
   try { localStorage.setItem(MIN_CONF_KEY, String(Math.max(0, Math.min(1, v)))); } catch {}
 }
+
+// --- OCR ---
+const OCR_KEY = "memobutton:ocr-enabled";
+export function getOcrEnabled(): boolean {
+  try { return localStorage.getItem(OCR_KEY) !== "off"; } catch { return true; }
+}
+export function setOcrEnabled(enabled: boolean): void {
+  try { localStorage.setItem(OCR_KEY, enabled ? "on" : "off"); } catch {}
+}
