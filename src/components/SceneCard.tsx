@@ -4,7 +4,7 @@ import { type Relationship } from "@/lib/relationships";
 import type { CompositeEntity } from "@/lib/reasoning";
 import { ConfidenceRing, Pill } from "./ui";
 import { useState } from "react";
-import { Sparkles, Brain, Layers, ZoomIn, ScanText, Copy, Check } from "lucide-react";
+import { Sparkles, Brain, Layers, ZoomIn, ScanText, Copy, Check, Loader2 } from "lucide-react";
 
 export default function SceneCard({
   scene,
@@ -17,6 +17,8 @@ export default function SceneCard({
   onReportFalse,
   ocrText,
   ocrWords = 0,
+  ocrBusy = false,
+  onScanText,
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
@@ -28,6 +30,8 @@ export default function SceneCard({
   onReportFalse?: (label: string) => void;
   ocrText?: string;
   ocrWords?: number;
+  ocrBusy?: boolean;
+  onScanText?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const isCloud = ai === "nemotron";
@@ -99,12 +103,23 @@ export default function SceneCard({
         </div>
       )}
 
-      {ocrText !== undefined && (
+      {(ocrText !== undefined || onScanText) && (
         <div className="mt-4 border-t border-[var(--line)] pt-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
               <ScanText className="h-3.5 w-3.5" /> Text read in frame (OCR){ocrWords ? ` · ${ocrWords} words` : ""}
             </p>
+            <div className="flex shrink-0 items-center gap-1.5">
+            {onScanText && (
+              <button
+                onClick={onScanText}
+                disabled={ocrBusy}
+                className="chip transition hover:!border-[var(--accent)] hover:!text-[var(--accent)] disabled:opacity-60"
+              >
+                {ocrBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ScanText className="h-3 w-3" />}
+                {ocrBusy ? "Reading…" : "Scan text"}
+              </button>
+            )}
             {ocrText && (
               <button
                 onClick={async () => {
@@ -115,8 +130,11 @@ export default function SceneCard({
                 {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {copied ? "Copied" : "Copy"}
               </button>
             )}
+            </div>
           </div>
-          {ocrText ? (
+          {ocrBusy ? (
+            <p className="flex items-center gap-2 text-xs text-[var(--muted)]"><Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" /> Reading text… first use downloads the OCR engine (~10MB, cached after).</p>
+          ) : ocrText ? (
             <p className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[var(--line)] bg-black/30 p-3 text-xs leading-relaxed">{ocrText}</p>
           ) : (
             <p className="text-xs text-[var(--muted)]">No readable text in this frame yet — point the camera at printed text, labels or book covers.</p>

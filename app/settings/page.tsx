@@ -236,7 +236,7 @@ export default function SettingsPage() {
           </label>
           <div>
             <label className="flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
-              <span>Read text in frames (OCR, on-device)</span>
+              <span>Allow OCR text scanning (on-device)</span>
               <input
                 type="checkbox"
                 checked={ocrOn}
@@ -244,7 +244,13 @@ export default function SettingsPage() {
                 className="h-5 w-5 shrink-0 accent-[#5eead4]"
               />
             </label>
-            <p className="mt-1 text-[10px] text-[var(--muted-2)]">Runs every few seconds on sharp frames. First use downloads the English model (~10MB, cached).</p>
+            <p className="mt-1 text-[10px] text-[var(--muted-2)]">On-demand only (Scan text button on Live) so it never slows observation. First use downloads the OCR engine (~10MB, cached).</p>
+            <button
+              onClick={async () => { const { preloadOcr } = await import("@/lib/ocr"); const ok = await preloadOcr(); setMessage(ok ? "OCR engine loaded and ready." : "OCR engine failed to load — check connection and retry."); setTimeout(() => setMessage(null), 5000); }}
+              className="btn btn-secondary mt-2 !px-3 !py-1.5 text-[11px]"
+            >
+              Load OCR engine now
+            </button>
             <p className="mt-3 text-xs text-[var(--muted)]">Hidden labels (false detections)</p>
             {suppressed.length === 0 ? (
               <p className="mt-1 text-[10px] text-[var(--muted-2)]">None. Tap an object label on the Live tab to hide it.</p>

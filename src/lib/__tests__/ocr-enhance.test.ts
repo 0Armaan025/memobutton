@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cleanOcrText, binarizeFrame } from "../ocr";
+import { cleanOcrText, binarizeFrame, reconstructOcrText, flattenOcrBlocks, normalizeOcrConfidence } from "../ocr";
 import { enhanceImageData, estimateShift } from "../enhance";
 import { FramePool, releaseCanvas } from "../frameLifecycle";
 
@@ -81,5 +81,33 @@ describe("FramePool lifecycle", () => {
   it("releaseCanvas is safe on null/undefined", () => {
     expect(() => releaseCanvas(null)).not.toThrow();
     expect(() => releaseCanvas(undefined)).not.toThrow();
+  });
+});
+
+describe("reconstructOcrText", () => {
+  it("rebuilds lines from confident words grouped by line", () => {
+    const out = reconstructOcrText([
+      { text: "Operating", confidence: 90, block_num: 1, par_num: 1, line_num: 1 },
+      { text: "Manual", confidence: 88, block_num: 1, par_num: 1, line_num: 1 },
+      { text: "Page", confidence: 92, block_num: 1, par_num: 1, line_num: 2 },
+      { text: "42", confidence: 95, block_num: 1, par_num: 1, line_num: 2 },
+    ]);
+    expect(out).toBe("Operating Manual\nPage 42");
+  });
+});
+
+describe("flattenOcrBlocks (Tesseract v7)", () => {
+  it("flattens blocks>paragraphs>lines>words with indices", () => {
+    const flat = flattenOcrBlocks([
+      { paragraphs: [{ lines: [{ words: [{ text: "Hello", confidence: 92 }, { text: "World", confidence: 88 }] }] }] },
+    ]);
+    expect(flat.length).toBe(2);
+    expect(flat[0].text).toBe("Hello");
+    expect(flat[1].line_num).toBe(0);
+    expect(reconstructOcrText(flat)).toBe("Hello World");
+  });
+  it("normalizes 0..1 confidences to 0..100", () => {
+    expect(normalizeOcrConfidence(0.9)).toBeCloseTo(90);
+    expect(normalizeOcrConfidence(85)).toBe(85);
   });
 });

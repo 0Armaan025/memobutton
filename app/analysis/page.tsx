@@ -11,7 +11,10 @@ import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkle
 import { getModelName } from "@/lib/detect";
 import { isAutoObserveEnabled } from "@/lib/settings";
 import { hasConsent } from "@/components/ConsentGate";
-import { suppressLabel } from "@/lib/settings";
+import { suppressLabel, getOcrEnabled } from "@/lib/settings";
+import { recognizeText } from "@/lib/ocr";
+import { releaseCanvas } from "@/lib/frameLifecycle";
+import { captureFrame } from "@/lib/camera";
 
 export default function AnalysisPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -20,6 +23,8 @@ export default function AnalysisPage() {
   const [observing, setObserving] = useState(false);
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [ocrTextLocal, setOcrTextLocal] = useState<string | undefined>(undefined);
+  const [ocrBusy, setOcrBusy] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const lastUiRef = useRef(0);
   const pushAnalysis = (r: AnalysisResult) => {
@@ -76,6 +81,23 @@ export default function AnalysisPage() {
       // error surfaced through cam state
     } finally {
       setStarting(false);
+    }
+  }
+
+  async function handleScanText() {
+    if (!hasConsent()) { setNotice("Accept the consent above first, then scan text."); return; }
+    if (!getOcrEnabled()) { setNotice("OCR is off — enable it in Settings → Detection tuning."); return; }
+    if (ocrBusy) return;
+    const c = captureFrame(1024, 576);
+    if (!c) { setNotice("Camera is off — start analysis first, then scan text."); return; }
+    setOcrBusy(true);
+    try {
+      const res = await recognizeText(c);
+      setOcrTextLocal(res.text || "");
+      if (res.status === "error") setNotice(`OCR failed: ${res.error ?? "unknown error"}`);
+    } finally {
+      releaseCanvas(c);
+      setOcrBusy(false);
     }
   }
 
@@ -267,8 +289,10 @@ export default function AnalysisPage() {
             description={analysis.description}
             composites={analysis.composites}
             objects={analysis.objects}
-            ocrText={analysis.ocrText}
-            ocrWords={analysis.ocrWords}
+            ocrText={ocrTextLocal ?? analysis.ocrText}
+            ocrWords={ocrTextLocal ? ocrTextLocal.split(/\s+/).filter(Boolean).length : analysis.ocrWords}
+            ocrBusy={ocrBusy}
+            onScanText={handleScanText}
             onReportFalse={(label) => {
               suppressLabel(label);
               setNotice(`Hidden "${label}" — it will no longer be detected. Undo in Settings.`);

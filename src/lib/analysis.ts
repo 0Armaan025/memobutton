@@ -11,14 +11,14 @@ import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
-import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
+import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
 import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
 import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
-import { recognizeText } from "./ocr";
 import { enhanceCanvas } from "./enhance";
 import { releaseCanvas } from "./frameLifecycle";
 import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
+import { sameFamily } from "./identity";
 import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
@@ -55,7 +55,6 @@ const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; d
 let ensembleTurn = 0;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 let ocrRunning = false;
-let lastOcrRun = 0;
 let lastOcrText: string | undefined;
 let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
@@ -134,25 +133,6 @@ async function tick() {
         // Mildly blurry frames are enhanced (unsharp mask) and analysed;
         // only severe blur is skipped.
         const usableFrame = quality.sharp || quality.laplacianVariance >= 12;
-        if (quality.sharp && getOcrEnabled() && !ocrRunning && now - lastOcrRun >= 7000) {
-          lastOcrRun = now;
-          ocrRunning = true;
-          const ocrCanvas = captureFrame(1024, 576) ?? canvas;
-          void recognizeText(ocrCanvas)
-            .then((res) => {
-              lastOcrText = res.text || undefined;
-              lastOcrWords = res.words.length;
-              if (latest) {
-                latest = { ...latest, ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: false };
-                onResult?.(latest);
-              }
-            })
-            .catch(() => {})
-            .finally(() => {
-              ocrRunning = false;
-              releaseCanvas(ocrCanvas); // temporary frame deleted after use
-            });
-        }
         if (usableFrame && usableMotion && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
           analyzing = true;
@@ -177,10 +157,43 @@ async function tick() {
   scheduleNext();
 }
 
-function cleanObjects(objects: DetectedObject[]): DetectedObject[] {
+const IMPLAUSIBLE_SMALL = new Set(["airplane", "aeroplane", "boat", "ship", "train", "bird", "kite"]);
+
+function cleanObjects(
+  objects: DetectedObject[],
+  frameW?: number,
+  frameH?: number,
+  mode: "candidate" | "final" = "final"
+): DetectedObject[] {
   const suppressed = new Set(getSuppressedLabels());
   const min = getMinConfidence();
-  return objects.filter((o) => !suppressed.has(o.label.toLowerCase().trim()) && o.confidence >= min);
+  const frameArea = frameW && frameH ? frameW * frameH : 0;
+  return objects.filter((o) => {
+    const label = o.label.toLowerCase().trim();
+    if (suppressed.has(label)) return false;
+    if (mode === "final") {
+      const agreement = o.sources?.length ?? 1;
+      // One weak single-model sighting is not evidence; agreement between
+      // independent models (or a strong score) is.
+      const threshold = agreement >= 2 ? min : Math.max(min, 0.3);
+      if (o.confidence < threshold) return false;
+      // Tiny "airplane/boat/train" indoors is almost always a misfire
+      // (fan blades, desk clutter). Real ones through a window are large.
+      if (frameArea > 0 && o.area > 0 && IMPLAUSIBLE_SMALL.has(label) && o.area < frameArea * 0.06) return false;
+    } else if (o.confidence < min) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function boxIou(a: DetectedObject, b: DetectedObject): number {
+  const [ax, ay, aw, ah] = a.box, [bx, by, bw, bh] = b.box;
+  const x1 = Math.max(ax, bx), y1 = Math.max(ay, by);
+  const x2 = Math.min(ax + aw, bx + bw), y2 = Math.min(ay + ah, by + bh);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const union = aw * ah + bw * bh - inter;
+  return union > 0 ? inter / union : 0;
 }
 
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
@@ -242,8 +255,8 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
 
     const sources: ModelDetections[] = [...byEngine.entries()].map(([engine, objects]) => ({ engine, objects }));
-    const merged = combineDetections(sources.map((src) => ({ engine: src.engine, objects: cleanObjects(src.objects) })));
-    const stable = stabilizeDetections(merged);
+    const merged = combineDetections(sources.map((src) => ({ engine: src.engine, objects: cleanObjects(src.objects, undefined, undefined, "candidate") })));
+    const stable = cleanObjects(stabilizeDetections(merged), target.width, target.height, "final");
     previousObjects = stable;
     const scene = classifyScene(stable);
     const relationships = deriveRelationships(stable);
@@ -369,17 +382,22 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       error = coco.error;
     }
 
-    // VIDEO + IMAGE fusion: run the detector on the live video thumbnail and
-    // on the full captured image, then merge by agreement (rescaled boxes).
+    // VIDEO + IMAGE fusion: detector on the live thumbnail AND the full image.
+    // Same model twice is not independent evidence, so no agreement boost:
+    // matched pairs keep the full-frame box/score; thumbnail-only hits enter
+    // capped at 0.45 and still face the final plausibility filter.
     if (target !== canvas) {
       try {
         const videoRaw = await detectObjects(canvas);
         if (videoRaw.objects.length) {
           const scaled = scaleDetections(videoRaw.objects, target.width / Math.max(canvas.width, 1), target.height / Math.max(canvas.height, 1));
-          objects = combineDetections([
-            { engine: "video", objects: scaled },
-            { engine: "image", objects },
-          ]).map((o) => ({ ...o }));
+          const fused: DetectedObject[] = [...objects];
+          for (const v of scaled) {
+            const hit = fused.find((o) => sameFamily(o.label, v.label) && boxIou(o, v) >= 0.25);
+            if (hit) { hit.confidence = Math.max(hit.confidence, v.confidence); continue; }
+            if (v.confidence >= 0.45) fused.push({ ...v, confidence: 0.45 });
+          }
+          objects = fused;
           engineLabel = `${engineLabel} · video+image fusion`;
         }
       } catch { /* fusion is best-effort */ }
@@ -391,7 +409,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
     // stabilize across frames — kills jitter without a heavy tracker
     const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
-    const stable = stabilizeDetections(smoothed);
+    const stable = cleanObjects(stabilizeDetections(smoothed), target.width, target.height, "final");
     previousObjects = stable;
 
     const scene = classifyScene(stable);
@@ -407,7 +425,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
       frameW: target.width, frameH: target.height,
       ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
-      objects: cleanObjects(stable),
+      objects: stable,
       description: engineLabel.includes("Florence") ? florenceDescription : undefined,
       engineLabel,
       motion: null,
@@ -417,7 +435,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     await processSighting({
       canvas: target,
       ocrText: lastOcrText,
-      objects: cleanObjects(stable),
+      objects: stable,
       scene,
       timestamp: result.timestamp,
       frameSharp: quality.sharp,
