@@ -79,7 +79,7 @@ export function startObservation(cb: (r: AnalysisResult) => void): void {
   // here. Loads run in the vision worker (off the UI thread) and COCO-SSD
   // answers immediately meanwhile — this cannot freeze the page.
   const eng = getLocalEngine();
-  if (eng === "owlvit" || eng === "ensemble") preloadOwlVit();
+  if (eng === "owlvit") preloadOwlVit(); // legacy standalone only; OWL removed from ensemble (WASM Cast unsupported)
   if (eng === "florence" || eng === "ensemble") preloadFlorence();
   if (running) return;
   running = true;
