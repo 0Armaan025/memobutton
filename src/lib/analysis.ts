@@ -11,12 +11,13 @@ import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
 import { createMotionTracker, type MotionReading } from "./motion";
-import { getLocalEngine, getSuppressedLabels, getMinConfidence } from "./settings";
-import { detectOpenVocabulary, getOwlStatus, getOwlError } from "./owlvit";
+import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
+import { recognizeText, getOcrStatus, preloadOcr } from "./ocr";
+import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "./owlvit";
 import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
 import { enhanceCanvas } from "./enhance";
 import { releaseCanvas } from "./frameLifecycle";
-import { analyzeWithFlorence, getFlorenceStatus } from "./florence";
+import { analyzeWithFlorence, getFlorenceStatus, preloadFlorence } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import { sameFamily } from "./identity";
 import type { Sighting } from "./memory";
@@ -55,6 +56,7 @@ const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; d
 let ensembleTurn = 0;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 let ocrRunning = false;
+let lastOcrRun = 0;
 let lastOcrText: string | undefined;
 let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
@@ -69,8 +71,12 @@ export function getLatestAnalysis(): AnalysisResult | null {
 
 export function startObservation(cb: (r: AnalysisResult) => void): void {
   onResult = cb; // always point the singleton loop at the newest mounted page
-  // NOTE: heavy models are NEVER auto-loaded here — WASM model loads block
-  // the UI thread. Load them explicitly in Settings → Apply models.
+  // Model state resets on page reload, so re-init the chosen engine's worker
+  // here. Loads run in the vision worker (off the UI thread) and COCO-SSD
+  // answers immediately meanwhile — this cannot freeze the page.
+  const eng = getLocalEngine();
+  if (eng === "owlvit" || eng === "ensemble") preloadOwlVit();
+  if (eng === "florence" || eng === "ensemble") preloadFlorence();
   if (running) return;
   running = true;
   scheduleNext();
@@ -133,6 +139,33 @@ async function tick() {
         // Mildly blurry frames are enhanced (unsharp mask) and analysed;
         // only severe blur is skipped.
         const usableFrame = quality.sharp || quality.laplacianVariance >= 12;
+        // Automatic OCR scan: between detection cycles only (never while a
+        // model is analysing), and only once the OCR worker is ready. The
+        // first cycle just preloads the engine in its own worker thread.
+        if (quality.sharp && getOcrEnabled() && !ocrRunning && !analyzing && now - lastOcrRun >= 8000) {
+          lastOcrRun = now;
+          const ocrStatus = getOcrStatus();
+          if (ocrStatus === "idle") {
+            preloadOcr();
+          } else if (ocrStatus === "ready") {
+            ocrRunning = true;
+            const ocrCanvas = captureFrame(800, 450) ?? canvas;
+            void recognizeText(ocrCanvas)
+              .then((res) => {
+                lastOcrText = res.text || undefined;
+                lastOcrWords = res.words.length;
+                if (latest) {
+                  latest = { ...latest, ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: false };
+                  onResult?.(latest);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                ocrRunning = false;
+                releaseCanvas(ocrCanvas);
+              });
+          }
+        }
         if (usableFrame && usableMotion && !analyzing && now - lastAnalyze >= interval) {
           lastAnalyze = now;
           analyzing = true;
@@ -348,6 +381,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let florenceDescription: string | undefined;
 
     if (getLocalEngine() === "florence") {
+      if (getFlorenceStatus() !== "ready") preloadFlorence();
       const fl = await analyzeWithFlorence(target);
       objects = fl.objects;
       florenceDescription = fl.description || undefined;
@@ -359,16 +393,19 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       if (fl.status !== "ready" || !objects.length) {
         const fallback = await detectObjects(target);
         objects = fallback.objects;
-        engineLabel = "TensorFlow COCO-SSD · fallback";
+        engineLabel = fl.status === "loading"
+          ? "Florence-2 · loading in worker… · COCO meanwhile"
+          : fl.error ? `Florence failed (${fl.error.slice(0, 70)}) · COCO fallback` : "TensorFlow COCO-SSD · fallback";
       }
     } else if (getLocalEngine() === "owlvit") {
+      if (getOwlStatus() !== "ready") preloadOwlVit();
       const owl = await detectOpenVocabulary(target);
       objects = owl.objects;
       status = owl.status === "error" ? "error" : "ready";
       error = owl.error;
       engineLabel = owl.status === "loading"
         ? "OWL-ViT · downloading model (~184MB, first time)"
-        : owl.status === "error" ? `OWL-ViT failed — ${getOwlError() ?? "unknown"}` : "OWL-ViT · open vocabulary (local)";
+        : owl.status === "error" ? `OWL-ViT failed — ${(owl.error ?? getOwlError() ?? "unknown").slice(0, 70)}` : "OWL-ViT · open vocabulary (local)";
       if (owl.status === "error" && !objects.length) {
         // fall back to the fast local detector so the app never goes blind
         const fallback = await detectObjects(target);

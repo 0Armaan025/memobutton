@@ -4,6 +4,7 @@
 // Model: Xenova/owlvit-base-patch32, 4-bit quantized (~184MB, cached after first load).
 
 import type { DetectedObject } from "./scene";
+import { callVision, canvasToTransferablePixels, onVisionProgress } from "./visionWorker";
 
 export type OwlStatus = "idle" | "loading" | "ready" | "error";
 
@@ -22,49 +23,40 @@ export const OPEN_VOCAB_LABELS: string[] = [
   "a plate", "a remote control", "a pair of glasses", "a umbrella", "a toy", "a tool",
 ];
 
-let pipelinePromise: Promise<any> | null = null;
+let loadPromise: Promise<boolean> | null = null;
 let lastLoadAttempt = 0;
 export let owlStatus: OwlStatus = "idle";
 export let owlError: string | null = null;
+export let owlProgress: { file: string; loaded: number; total: number; progress?: number } | null = null;
 
 export function getOwlStatus(): OwlStatus { return owlStatus; }
 export function getOwlError(): string | null { return owlError; }
+export function getOwlProgress() { return owlProgress; }
 
-async function getPipeline() {
-  if (pipelinePromise) return pipelinePromise;
-  if (owlStatus === "error" && Date.now() - lastLoadAttempt < 30_000) {
-    throw new Error(owlError ?? "OWL-ViT load recently failed; cooling down before retry.");
-  }
+/** Load OWL-ViT inside the vision worker (never blocks the UI thread). */
+export function loadOwlVit(onProgress?: (p: any) => void): Promise<boolean> {
+  if (owlStatus === "ready") return Promise.resolve(true);
+  if (loadPromise) return loadPromise;
+  if (owlStatus === "error" && Date.now() - lastLoadAttempt < 30_000) return Promise.resolve(false);
   lastLoadAttempt = Date.now();
   owlStatus = "loading";
   owlError = null;
-  pipelinePromise = (async () => {
-    const { pipeline } = await import("@huggingface/transformers");
-    const detector = await pipeline(
-      "zero-shot-object-detection",
-      "Xenova/owlvit-base-patch32",
-      { dtype: "bnb4", device: "wasm" }
-    );
-    owlStatus = "ready";
-    return detector;
-  })().catch((err: any) => {
-    owlStatus = "error";
-    owlError = err?.message ?? String(err);
-    pipelinePromise = null; // allow retry
-    throw err;
+  const off = onVisionProgress((ev) => {
+    if (ev.engine !== "owl") return;
+    owlProgress = ev.data;
+    onProgress?.(ev.data);
   });
-  return pipelinePromise;
+  loadPromise = callVision({ type: "init-owl" })
+    .then(() => { owlStatus = "ready"; return true; })
+    .catch((err: any) => { owlStatus = "error"; owlError = err?.message ?? String(err); return false; })
+    .finally(() => { off(); loadPromise = null; });
+  return loadPromise;
 }
 
-/** Explicitly load the model now (used by Settings → Apply). Resolves when ready. */
-export async function loadOwlVit(): Promise<boolean> {
-  try { await getPipeline(); return owlStatus === "ready"; } catch { return false; }
-}
-
-/** Start downloading/loading the model in the background. Safe to call repeatedly. */
+/** Start loading in the background. Safe to call repeatedly. */
 export function preloadOwlVit(): void {
   if (owlStatus === "ready" || owlStatus === "loading") return;
-  void getPipeline().catch(() => {});
+  void loadOwlVit().catch(() => {});
 }
 
 export interface OwlRawResult { score: number; label: string; box: { xmin: number; ymin: number; xmax: number; ymax: number } }
@@ -91,18 +83,22 @@ export interface OwlDetectResult {
   error?: string;
 }
 
-/** Detect any described object locally. No key, no network after first model download. */
+/** Detect any described object locally (in the vision worker). No key needed. */
 export async function detectOpenVocabulary(
   canvas: HTMLCanvasElement,
   labels: string[] = OPEN_VOCAB_LABELS,
   minScore = 0.08
 ): Promise<OwlDetectResult> {
+  if (owlStatus !== "ready") {
+    return { objects: [], status: owlStatus === "loading" ? "loading" : "error", error: owlError ?? "OWL-ViT not loaded — press Apply in Settings" };
+  }
   try {
-    const detector = await getPipeline();
-    const raw = await detector(canvas, labels);
-    const objects = normalizeOwlResults(raw ?? [], minScore);
-    return { objects, status: "ready" };
+    const { pixels, width, height } = canvasToTransferablePixels(canvas);
+    const res: any = await callVision({ type: "detect-owl", pixels, width, height, labels, minScore }, [pixels]);
+    return { objects: (res?.objects ?? []) as DetectedObject[], status: "ready" };
   } catch (err: any) {
-    return { objects: [], status: owlStatus === "error" ? "error" : "loading", error: err?.message ?? String(err) };
+    owlStatus = "error";
+    owlError = err?.message ?? String(err);
+    return { objects: [], status: "error", error: owlError ?? undefined };
   }
 }

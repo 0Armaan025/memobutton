@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Card, Pill, StatusDot } from "@/components/ui";
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, getOcrEnabled, setOcrEnabled, type LocalEngine } from "@/lib/settings";
-import { getOwlStatus, loadOwlVit } from "@/lib/owlvit";
+import { getOwlStatus, loadOwlVit, getOwlError } from "@/lib/owlvit";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, getAllObjects, deleteAll, exportAll } from "@/lib/memory";
@@ -165,7 +165,7 @@ export default function SettingsPage() {
                   if (e.id === "nemotron") { toggleNemotron(!nemotronOn); return; }
                   setEngine(e.id); setLocalEngine(e.id);
                   if (e.id === "florence" && getFlorenceStatus() !== "ready") await handleLoadFlorence();
-                  if (e.id === "owlvit" && getOwlStatus() !== "ready") { await loadOwlVit(); setOwlUiStatus(getOwlStatus()); }
+                  if (e.id === "owlvit" && getOwlStatus() !== "ready") { setOwlUiStatus("loading"); await loadOwlVit(); setOwlUiStatus(getOwlStatus()); }
                 }}
                 className={"rounded-xl border p-3 text-left transition " + (active ? "border-[var(--accent)] bg-[rgba(94,234,212,0.08)]" : "border-[var(--line)] bg-[var(--panel-2)] hover:border-[var(--line-strong)]")}
               >
@@ -217,6 +217,9 @@ export default function SettingsPage() {
           <Pill tone={flStatus === "ready" ? "good" : "neutral"}>Florence-2 · {flStatus}</Pill>
           <Pill tone={nemotronOn ? "accent" : "neutral"}>Nemotron · {nemotronOn ? "ON" : "OFF"}</Pill>
         </div>
+        {owlUiStatus === "error" && getOwlError() && (
+          <p className="mt-2 break-words text-[11px] text-red-300">OWL-ViT error: {getOwlError()}</p>
+        )}
         <p className="mt-2 text-[10px] text-[var(--muted-2)]">Applying reloads the chosen engine state. The Live tab picks it up automatically — no page reload needed.</p>
       </Card>
 

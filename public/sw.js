@@ -1,5 +1,5 @@
 /* MEMOBUTTON service worker — offline shell cache. No data leaves the device. */
-const CACHE = "memobutton-shell-v6";
+const CACHE = "memobutton-shell-v7";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -17,6 +17,19 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Navigations: network-first (fresh HTML pairs with fresh hashed chunks).
+  if (req.mode === "navigate") {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          const clone = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, clone));
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(req).then((cached) => {
       const network = fetch(req)
