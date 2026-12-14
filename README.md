@@ -99,3 +99,22 @@ Stage 1–5 implemented end-to-end (camera, detection, scene, memory, search). S
 ## Local model manager
 
 Settings → "Local model manager" lets you explicitly download & load **Florence-2-base-ft** (~103MB quantized, cached by the browser) before using it. It shows download progress and retries on failure. Then select Florence-2 in "Which AI is analyzing?" — it gives dense object detection with boxes plus a minute-detail caption, fully on-device. COCO-SSD is the instant fallback if the model is not loaded or fails.
+
+
+## Visual intelligence pipeline (offline-first)
+
+MEMOBUTTON runs on-device by default (internet only for one-time model downloads, plus the opt-in Nemotron cloud path):
+
+1. **Continuous scan** — 320px video thumbnails every 120ms for quality/motion; full frames for analysis. Temporary frames live only in RAM and are released after use.
+2. **Detection** — TensorFlow COCO-SSD (fast default), Florence-2 in a Web Worker (dense detection + captions), Nemotron VL (opt-in cloud). Video-thumbnail and full-image detections are fused without double-counting the same model.
+3. **Hierarchical region inspection** — large furniture regions (cupboards, shelves, tables, beds) are cropped, upscaled, and re-scanned so small objects on/inside them are found.
+4. **Furniture reasoning** — structure + contents + context decide bookshelf vs almirah vs refrigerator vs storage cabinet. Closed units report "contents unknown" instead of inventing contents.
+5. **Room report** — structured per-object report (type, evidence, contents, spatial relations) on the Live tab.
+6. **Identity** — colour + size + aspect-ratio signatures match the same physical object across sightings; latest location updates automatically, history is preserved.
+7. **OCR** — on-device Tesseract reads visible text (auto-scan in idle gaps + on-demand Scan button); stored on sightings and searchable.
+8. **Shake handling** — mildly blurry frames are unsharp-enhanced before analysis; severe blur is gated; detections are stabilized across frames.
+
+### Roadmap (not yet built)
+- **Custom YOLO detector** trained on a MEMOBUTTON dataset (furniture variants, small belongings, wearable-camera viewpoints, varied light/occlusion). This is an offline training project — the web app already exposes the data model (objects, relations, signatures) it would plug into.
+- **SAM-style segmentation** for exact object boundaries (currently bounding boxes + region crops).
+- **PaddleOCR** evaluation against the current Tesseract stack.

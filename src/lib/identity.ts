@@ -13,6 +13,7 @@ export interface ObjectCandidate {
   confidence: number;
   color: ColorSignature;
   relativeArea: number; // fraction of frame area
+  aspect?: number; // height/width shape signature
   sharp: boolean;
 }
 
@@ -22,7 +23,7 @@ export interface StoredObjectLike {
   label: string;
   status: "VERIFIED" | "NEEDS VERIFICATION" | "UNIDENTIFIED";
   confidence: number;
-  signature?: { color: ColorSignature; relativeArea: number };
+  signature?: { color: ColorSignature; relativeArea: number; aspect?: number };
   lastSeenTimestamp: number;
 }
 
@@ -140,6 +141,10 @@ export function matchObject(
       const sizeRatio = candidate.relativeArea / Math.max(sig.relativeArea, 1e-6);
       const logR = Math.abs(Math.log(sizeRatio));
       sizeSim = Math.max(0, Math.min(1, 1 - logR / 1.7));
+      if (candidate.aspect && sig.aspect) {
+        const aspectSim = Math.max(0, Math.min(1, 1 - Math.abs(Math.log(candidate.aspect / sig.aspect)) / 1.2));
+        sizeSim = 0.6 * sizeSim + 0.4 * aspectSim;
+      }
     }
 
     const labelSim = 1;

@@ -233,6 +233,43 @@ function boxIou(a: DetectedObject, b: DetectedObject): number {
   return union > 0 ? inter / union : 0;
 }
 
+/** Hierarchical region inspection: crop each large furniture region, upscale,
+ *  and re-scan it so small objects on/inside shelves and tables are found. */
+async function inspectRegions(canvas: HTMLCanvasElement, objects: DetectedObject[]): Promise<DetectedObject[]> {
+  const furniture = objects
+    .filter((o) => o.area > 0 && /cupboard|cabinet|shelf|bookshelf|wardrobe|almirah|table|desk|bed|couch|sofa|refrigerator|drawer/i.test(o.label))
+    .sort((a, b) => b.area - a.area)
+    .slice(0, 3);
+  const found: DetectedObject[] = [];
+  for (const f of furniture) {
+    const padX = f.box[2] * 0.08, padY = f.box[3] * 0.08;
+    const x0 = Math.max(0, Math.floor(f.box[0] - padX));
+    const y0 = Math.max(0, Math.floor(f.box[1] - padY));
+    const x1 = Math.min(canvas.width, Math.ceil(f.box[0] + f.box[2] + padX));
+    const y1 = Math.min(canvas.height, Math.ceil(f.box[1] + f.box[3] + padY));
+    const w = x1 - x0, h = y1 - y0;
+    if (w < 40 || h < 40) continue;
+    const scale = Math.min(2, 768 / Math.max(w, h));
+    const crop = document.createElement("canvas");
+    crop.width = Math.max(1, Math.round(w * scale));
+    crop.height = Math.max(1, Math.round(h * scale));
+    const cctx = crop.getContext("2d");
+    if (!cctx) continue;
+    cctx.drawImage(canvas, x0, y0, w, h, 0, 0, crop.width, crop.height);
+    try {
+      const res = await detectObjects(crop, { minConfidence: 0.3 });
+      for (const d of res.objects) {
+        const bx = x0 + d.box[0] / scale, by = y0 + d.box[1] / scale;
+        const bw = d.box[2] / scale, bh = d.box[3] / scale;
+        found.push({ ...d, box: [bx, by, bw, bh], area: bw * bh });
+      }
+    } catch { /* region scan is best-effort */ }
+    releaseCanvas(crop);
+    await yieldToUi();
+  }
+  return found;
+}
+
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
   const enhanced = !quality.sharp && quality.laplacianVariance >= 12;
   // ENSEMBLE — every LOADED model, one heavy engine per cycle on rotation.
@@ -246,6 +283,10 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let description: string | undefined;
 
     const coco = await detectObjects(target);
+    try {
+      const regionObjs = await inspectRegions(target, coco.objects);
+      if (regionObjs.length) coco.objects.push(...regionObjs);
+    } catch { /* best-effort */ }
     if (coco.objects.length) byEngine.set("COCO-SSD", coco.objects);
     await yieldToUi();
 
@@ -310,7 +351,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       motion: null,
       composites: deriveComposites(stable, relationships),
     };
-    await processSighting({ canvas: target, objects: stable, scene, timestamp, frameSharp: quality.sharp, ocrText: lastOcrText, relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
+    await processSighting({ canvas: target, objects: stable, scene, timestamp, frameSharp: quality.sharp, ocrText: lastOcrText, composites: result.composites.map((c) => c.label), relationships: relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })) }).catch(() => {});
     releaseCanvas(target); // temporary frame deleted after use; record kept
     return result;
   }
@@ -363,7 +404,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             ].filter((c, i, arr) => arr.findIndex((x) => x.label === c.label) === i),
           };
           // feed memory pipeline — cloud path
-          await processCloudSighting(canvas, analysis, timestamp, lastOcrText).catch(() => {});
+          await processCloudSighting(canvas, analysis, timestamp, lastOcrText, analysis.composites.map((c) => c.label).join("; ") || undefined).catch(() => {});
           return result;
         }
         // fall through to local on failure (rate limit, error, timeout)
@@ -446,6 +487,15 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       error = coco.error;
     }
 
+    // Hierarchical region inspection (crop furniture regions, rescan).
+    try {
+      const regionObjs = await inspectRegions(target, objects);
+      if (regionObjs.length) {
+        objects = [...objects, ...regionObjs];
+        engineLabel = `${engineLabel} · region scan`;
+      }
+    } catch { /* best-effort */ }
+
     // VIDEO + IMAGE fusion: detector on the live thumbnail AND the full image.
     // Same model twice is not independent evidence, so no agreement boost:
     // matched pairs keep the full-frame box/score; thumbnail-only hits enter
@@ -499,6 +549,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     await processSighting({
       canvas: target,
       ocrText: lastOcrText,
+      composites: result.composites.map((c) => c.label),
       objects: stable,
       scene,
       timestamp: result.timestamp,

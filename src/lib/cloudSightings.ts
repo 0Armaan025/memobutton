@@ -32,7 +32,8 @@ export async function processCloudSighting(
   canvas: HTMLCanvasElement,
   analysis: NemotronSceneAnalysis,
   timestamp: number,
-  ocrText?: string
+  ocrText?: string,
+  notes?: string
 ): Promise<CloudSightingResult[]> {
   const stored = await getAllObjects();
   const results: CloudSightingResult[] = [];
@@ -96,6 +97,7 @@ export async function processCloudSighting(
       imageBlob: evidence,
       relationships: analysis.relationships.map((r) => ({ subject: r.subject, predicate: r.predicate, object: r.object, confidence: r.confidence })),
       ocrText: ocrText || undefined,
+      notes: notes || (analysis.composites?.length ? analysis.composites.map((c) => c.label).join("; ") : undefined),
       heuristic: false,
     };
 

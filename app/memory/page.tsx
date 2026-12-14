@@ -81,6 +81,13 @@ function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack:
         </ol>
       </section>
 
+      {latest?.notes && (
+        <section className="card p-4">
+          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Scene notes</p>
+          <p className="text-sm text-[var(--text)]">{latest.notes}</p>
+        </section>
+      )}
+
       {latest?.relationships && latest.relationships.length > 0 && (
         <section className="card p-4">
           <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Latest relationships</p>
@@ -148,7 +155,7 @@ function MemoryContent() {
       lastSeenTimestamp: o.lastSeenTimestamp,
       lastSeenScene: o.lastSeenScene,
       lastLocations: o.lastLocations,
-      history: o.history.map((h) => ({ timestamp: h.timestamp, sceneLabel: h.sceneLabel, ocrText: h.ocrText, relationships: h.relationships })),
+      history: o.history.map((h) => ({ timestamp: h.timestamp, sceneLabel: h.sceneLabel, ocrText: h.ocrText, notes: h.notes, relationships: h.relationships })),
     }));
     setResultIds(searchMemories(q, srch));
   }, [query, objects]);

@@ -19,7 +19,7 @@ export interface StoredObject {
   lastLocations: string[];
   lastImageBlob: Blob | null;
   history: Sighting[];
-  signature?: { color: ColorSignature; relativeArea: number };
+  signature?: { color: ColorSignature; relativeArea: number; aspect?: number };
   createdAt: number;
   updatedAt: number;
 }
@@ -35,8 +35,9 @@ export interface Sighting {
   sceneLabel: string;
   imageBlob: Blob | null;
   relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }>;
-  signature?: { color: ColorSignature; relativeArea: number };
+  signature?: { color: ColorSignature; relativeArea: number; aspect?: number };
   ocrText?: string;
+  notes?: string;
   heuristic: boolean;
 }
 

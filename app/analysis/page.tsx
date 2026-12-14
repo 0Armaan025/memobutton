@@ -4,6 +4,7 @@ import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, at
 import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
 import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
+import RoomReportCard from "@/components/RoomReportCard";
 import CameraIndicator from "@/components/CameraIndicator";
 import ConsentGate from "@/components/ConsentGate";
 import { Pill, StatusDot } from "@/components/ui";
@@ -299,6 +300,15 @@ export default function AnalysisPage() {
               setTimeout(() => setNotice(null), 5000);
             }}
           />}
+
+          {analysis && (
+            <RoomReportCard
+              objects={analysis.objects}
+              relationships={analysis.relationships}
+              frameW={analysis.frameW}
+              frameH={analysis.frameH}
+            />
+          )}
 
         </div>
       </div>

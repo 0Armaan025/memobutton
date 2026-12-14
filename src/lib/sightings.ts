@@ -34,6 +34,7 @@ export interface AnalysisInput {
   timestamp: number;
   frameSharp: boolean;
   ocrText?: string;
+  composites?: string[];
   relationships: Array<{ subject: string; predicate: string; object: string; confidence: number }>;
 }
 
@@ -77,6 +78,7 @@ export async function processSighting(input: AnalysisInput): Promise<ProcessedSi
       confidence: o.confidence,
       color,
       relativeArea: relArea,
+      aspect: o.box[2] > 0 ? o.box[3] / o.box[2] : 1,
       sharp,
     };
 
@@ -130,8 +132,9 @@ export async function processSighting(input: AnalysisInput): Promise<ProcessedSi
       sceneLabel: input.scene.label,
       imageBlob: evidenceBlob(input.canvas),
       relationships: input.relationships,
-      signature: { color, relativeArea: relArea },
+      signature: { color, relativeArea: relArea, aspect: o.box[2] > 0 ? o.box[3] / o.box[2] : 1 },
       ocrText: input.ocrText || undefined,
+      notes: input.composites?.length ? input.composites.join("; ") : undefined,
       heuristic: true,
     };
 
