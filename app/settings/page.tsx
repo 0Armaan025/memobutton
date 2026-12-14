@@ -108,10 +108,6 @@ export default function SettingsPage() {
       const ok = await handleLoadFlorence();
       if (!ok) return;
     }
-    if (localEngine === "owlvit" || localEngine === "ensemble") {
-      await loadOwlVit();
-      setOwlUiStatus(getOwlStatus());
-    }
     setFlStatus(getFlorenceStatus());
     setMessage(`Applied: ${localEngine.toUpperCase()} · Florence ${getFlorenceStatus()} · OWL-ViT ${getOwlStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
     setTimeout(() => setMessage(null), 7000);
@@ -153,7 +149,6 @@ export default function SettingsPage() {
           {([
             { id: "ensemble", title: "Combined (all loaded models)", desc: "Runs COCO every cycle plus one heavy model per cycle in rotation (OWL-ViT / Florence-2 / Nemotron), merged by agreement. Load heavy models below first. Slower but deepest.", badge: "OPT-IN · COMBINED" },
             { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest and safest default. 80 common classes. Runs instantly, offline, tiny download. Never freezes the UI.", badge: "DEFAULT · FAST" },
-            { id: "owlvit", title: "OWL-ViT (open vocabulary)", desc: "Finds wallets, keys, headphones, books, shelves — anything you describe. Local, no key. First load ~184MB, then cached.", badge: "Best local detail" },
             { id: "florence", title: "Florence-2 (best local)", desc: "Microsoft vision-language model: dense detection with boxes + minute-detail caption + phrase grounding. Local, no key. ~103MB, load it below first.", badge: "Strongest local" },
             { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene + relationship reasoning and minute detail. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },
           ] as const).map((e) => {
@@ -165,7 +160,6 @@ export default function SettingsPage() {
                   if (e.id === "nemotron") { toggleNemotron(!nemotronOn); return; }
                   setEngine(e.id); setLocalEngine(e.id);
                   if (e.id === "florence" && getFlorenceStatus() !== "ready") await handleLoadFlorence();
-                  if (e.id === "owlvit" && getOwlStatus() !== "ready") { setOwlUiStatus("loading"); await loadOwlVit(); setOwlUiStatus(getOwlStatus()); }
                 }}
                 className={"rounded-xl border p-3 text-left transition " + (active ? "border-[var(--accent)] bg-[rgba(94,234,212,0.08)]" : "border-[var(--line)] bg-[var(--panel-2)] hover:border-[var(--line-strong)]")}
               >
@@ -213,13 +207,9 @@ export default function SettingsPage() {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button onClick={handleApplyModels} className="btn btn-primary text-xs">Apply models now</button>
           <Pill tone="neutral">COCO-SSD · always ready</Pill>
-          <Pill tone={owlUiStatus === "ready" ? "good" : "neutral"}>OWL-ViT · {owlUiStatus}</Pill>
           <Pill tone={flStatus === "ready" ? "good" : "neutral"}>Florence-2 · {flStatus}</Pill>
           <Pill tone={nemotronOn ? "accent" : "neutral"}>Nemotron · {nemotronOn ? "ON" : "OFF"}</Pill>
         </div>
-        {owlUiStatus === "error" && getOwlError() && (
-          <p className="mt-2 break-words text-[11px] text-red-300">OWL-ViT error: {getOwlError()}</p>
-        )}
         <p className="mt-2 text-[10px] text-[var(--muted-2)]">Applying reloads the chosen engine state. The Live tab picks it up automatically — no page reload needed.</p>
       </Card>
 

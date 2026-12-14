@@ -54,6 +54,10 @@ let previousObjects: DetectedObject[] = [];
 let analyzing = false;
 const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; description?: string }>();
 let ensembleTurn = 0;
+let florenceInFlight = false;
+let owlInFlight = false;
+let florenceError: string | undefined;
+let owlErrorMsg: string | undefined;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 let ocrRunning = false;
 let lastOcrRun = 0;
@@ -380,38 +384,61 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let engineLabel = "TensorFlow COCO-SSD · mobilenet v2";
     let florenceDescription: string | undefined;
 
-    if (getLocalEngine() === "florence") {
+    const eng = getLocalEngine();
+    if (eng === "florence") {
+      // Fresh COCO every cycle + Florence (worker) results from the previous
+      // cycle, merged. Florence runs fire-and-forget in its worker, so a slow
+      // or empty generation can never blank or freeze the feed.
       if (getFlorenceStatus() !== "ready") preloadFlorence();
-      const fl = await analyzeWithFlorence(target);
-      objects = fl.objects;
-      florenceDescription = fl.description || undefined;
-      status = fl.status === "error" ? "error" : "ready";
-      error = fl.error;
-      engineLabel = fl.status === "ready" ? "Florence-2 · local VLM (dense detection)"
-        : fl.status === "loading" ? "Florence-2 · still loading…"
-        : "Florence-2 not loaded — load in Settings";
-      if (fl.status !== "ready" || !objects.length) {
-        const fallback = await detectObjects(target);
-        objects = fallback.objects;
-        engineLabel = fl.status === "loading"
-          ? "Florence-2 · loading in worker… · COCO meanwhile"
-          : fl.error ? `Florence failed (${fl.error.slice(0, 70)}) · COCO fallback` : "TensorFlow COCO-SSD · fallback";
+      else if (!florenceInFlight) {
+        florenceInFlight = true;
+        void analyzeWithFlorence(target, { caption: false })
+          .then((res) => {
+            if (res.status === "ready") {
+              ensembleCache.set("Florence-2", { objects: res.objects, at: Date.now(), description: res.description || undefined });
+              florenceError = undefined;
+            } else if (res.error) florenceError = res.error;
+          })
+          .catch(() => {})
+          .finally(() => { florenceInFlight = false; });
       }
-    } else if (getLocalEngine() === "owlvit") {
+      const coco = await detectObjects(target);
+      const cached = ensembleCache.get("Florence-2");
+      const heavyObjs = cached && Date.now() - cached.at < 120_000 ? cached.objects : [];
+      objects = combineDetections([
+        { engine: "COCO-SSD", objects: coco.objects },
+        { engine: "Florence-2", objects: heavyObjs },
+      ]).map((o) => ({ ...o }));
+      florenceDescription = cached?.description;
+      status = "ready";
+      engineLabel = heavyObjs.length
+        ? "Florence-2 (worker) + COCO"
+        : florenceError ? `Florence failed (${florenceError.slice(0, 60)}) + COCO` : "Florence-2 · loading in worker… + COCO";
+    } else if (eng === "owlvit") {
       if (getOwlStatus() !== "ready") preloadOwlVit();
-      const owl = await detectOpenVocabulary(target);
-      objects = owl.objects;
-      status = owl.status === "error" ? "error" : "ready";
-      error = owl.error;
-      engineLabel = owl.status === "loading"
-        ? "OWL-ViT · downloading model (~184MB, first time)"
-        : owl.status === "error" ? `OWL-ViT failed — ${(owl.error ?? getOwlError() ?? "unknown").slice(0, 70)}` : "OWL-ViT · open vocabulary (local)";
-      if (owl.status === "error" && !objects.length) {
-        // fall back to the fast local detector so the app never goes blind
-        const fallback = await detectObjects(target);
-        objects = fallback.objects;
-        engineLabel = "TensorFlow COCO-SSD · fallback";
+      else if (!owlInFlight) {
+        owlInFlight = true;
+        void detectOpenVocabulary(target, undefined, 0.05)
+          .then((res) => {
+            if (res.status === "ready") {
+              ensembleCache.set("OWL-ViT", { objects: res.objects, at: Date.now() });
+              owlErrorMsg = undefined;
+            } else if (res.error) owlErrorMsg = res.error;
+          })
+          .catch(() => {})
+          .finally(() => { owlInFlight = false; });
       }
+      const coco = await detectObjects(target);
+      const cached = ensembleCache.get("OWL-ViT");
+      const heavyObjs = cached && Date.now() - cached.at < 120_000 ? cached.objects : [];
+      objects = combineDetections([
+        { engine: "COCO-SSD", objects: coco.objects },
+        { engine: "OWL-ViT", objects: heavyObjs },
+      ]).map((o) => ({ ...o }));
+      status = "ready";
+      engineLabel = heavyObjs.length
+        ? "OWL-ViT (worker) + COCO"
+        : owlErrorMsg ? `OWL-ViT failed (${owlErrorMsg.slice(0, 60)}) + COCO` : "OWL-ViT · loading in worker… + COCO";
     } else {
       const coco = await detectObjects(target);
       objects = coco.objects;

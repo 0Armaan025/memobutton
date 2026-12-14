@@ -1,5 +1,5 @@
 /* MEMOBUTTON service worker — offline shell cache. No data leaves the device. */
-const CACHE = "memobutton-shell-v7";
+const CACHE = "memobutton-shell-v8";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
