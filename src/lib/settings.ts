@@ -64,3 +64,17 @@ export function getOcrEnabled(): boolean {
 export function setOcrEnabled(enabled: boolean): void {
   try { localStorage.setItem(OCR_KEY, enabled ? "on" : "off"); } catch {}
 }
+
+// --- Retention window (memory hygiene) ---
+const RETENTION_DAYS_KEY = "memobutton:retention-days";
+const DEFAULT_RETENTION_DAYS = 30;
+/** Older memories are swept by applyRetention(). 0 = keep forever. */
+export function getRetentionDays(): number {
+  try {
+    const v = Number(localStorage.getItem(RETENTION_DAYS_KEY));
+    return Number.isFinite(v) && v >= 0 ? Math.floor(v) : DEFAULT_RETENTION_DAYS;
+  } catch { return DEFAULT_RETENTION_DAYS; }
+}
+export function setRetentionDays(days: number): void {
+  try { localStorage.setItem(RETENTION_DAYS_KEY, String(Math.max(0, Math.round(days)))); } catch {}
+}

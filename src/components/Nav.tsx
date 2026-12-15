@@ -13,24 +13,23 @@ const items = [
 
 export default function Nav() {
   const path = usePathname();
+
   return (
-    <nav className="sticky bottom-0 z-40 mt-6 border-t border-[var(--line)] bg-[var(--panel)]/90 backdrop-blur-xl safe-bottom">
-      <div className="mx-auto flex max-w-lg items-stretch justify-between px-2 pt-1.5 pb-2">
+    <nav className="sticky bottom-0 z-40 mt-6 border-t border-[var(--line)] bg-[var(--panel)]/94 backdrop-blur-xl safe-bottom" aria-label="Primary">
+      <div className="mx-auto flex max-w-lg items-stretch justify-between px-1 pt-1.5 pb-1">
         {items.map(({ href, label, icon: Icon }) => {
           const active = path === href || (href !== "/" && path.startsWith(href));
           return (
             <Link
               key={href}
               href={href}
-              className="flex flex-1 flex-col items-center gap-0.5 py-1.5"
+              className="flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[var(--type-12)] font-bold transition"
               aria-current={active ? "page" : undefined}
             >
-              <span className={"flex h-8 w-14 items-center justify-center rounded-full transition-colors " + (active ? "bg-[rgba(94,234,212,0.16)]" : "")}>
-                <Icon className={"h-5 w-5 " + (active ? "text-[var(--accent)]" : "text-[var(--muted)]")} aria-hidden />
+              <span className={"flex h-8 w-14 items-center justify-center rounded-full transition " + (active ? "bg-[var(--accent)]/14 text-[var(--accent)]" : "text-[var(--muted)]")}>
+                <Icon className="h-5 w-5" aria-hidden="true" />
               </span>
-              <span className={"text-[10px] font-bold tracking-wide " + (active ? "text-[var(--accent)]" : "text-[var(--muted-2)]")}>
-                {label}
-              </span>
+              <span className={active ? "text-[var(--accent)]" : "text-[var(--muted-2)]"}>{label}</span>
             </Link>
           );
         })}

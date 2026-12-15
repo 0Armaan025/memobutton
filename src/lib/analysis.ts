@@ -10,6 +10,9 @@ import { processSighting } from "./sightings";
 import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
 import { stabilizeDetections, smoothDetections } from "./stabilize";
+import { createTracker, type TrackedDetection } from "./tracker";
+import { createPipelineController } from "./pipeline";
+import { inferSupportSurfaces, deriveZones, describeScene, type SupportSurface, type Zone } from "./scenegraph";
 import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
 import { recognizeText, getOcrStatus, preloadOcr } from "./ocr";
@@ -24,6 +27,10 @@ import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
   timestamp: number;
+  tracks: Array<{ trackId: string; label: string; confidence: number; stable: boolean }>;
+  surfaces: SupportSurface[];
+  zones: Zone[];
+  narrative: string[];
   sharp: boolean;
   objects: DetectedObject[];
   scene: SceneAnalysis;
@@ -38,6 +45,7 @@ export interface AnalysisResult {
   composites: CompositeEntity[];
   error?: string;
   busy: boolean;
+  pipeline: { intervalMs: number; emaFrameMs: number; skipped: number; analysed: number; lastReason: string };
   ocrText?: string;
   ocrWords: number;
   ocrBusy: boolean;
@@ -52,6 +60,8 @@ let onResult: ((r: AnalysisResult) => void) | null = null;
 let lastAnalyze = 0;
 let previousObjects: DetectedObject[] = [];
 let analyzing = false;
+const pipeline = createPipelineController();
+const tracker = createTracker();
 const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; description?: string }>();
 let ensembleTurn = 0;
 let florenceInFlight = false;
@@ -114,6 +124,10 @@ async function tick() {
 
         latest = {
           timestamp: Date.now(),
+          tracks: latest?.tracks ?? [],
+          surfaces: latest?.surfaces ?? [],
+          zones: latest?.zones ?? [],
+          narrative: latest?.narrative ?? [],
           sharp: quality.sharp,
           objects: latest?.objects ?? [],
           scene: latest?.scene ?? { label: "…", confidence: 0, heuristic: true, details: [] },
@@ -129,17 +143,26 @@ async function tick() {
           ocrWords: latest?.ocrWords ?? lastOcrWords,
           ocrBusy: ocrRunning,
           enhanced: latest?.enhanced ?? false,
+          pipeline: latest?.pipeline ?? { intervalMs: ANALYZE_INTERVAL, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" },
           motion,
           composites: latest?.composites ?? [],
         };
         onResult?.(latest);
 
         const now = Date.now();
-        // Never stack model calls: heavy WASM inference blocks the UI thread.
-        // Blur still gates detection, but ordinary handheld movement no longer
-        // starves it — only violent motion pauses analysis.
-        const interval = getLocalEngine() === "ensemble" ? 6000 : ANALYZE_INTERVAL;
-        const usableMotion = motion.motion < 0.85;
+        // Adaptive pipeline: never stacks model calls (heavy WASM inference
+        // blocks the UI thread), widens the cadence when inference is slow or
+        // the frame is slightly soft, and refuses on violent motion.
+        const decision = pipeline.decide({
+          sharp: quality.sharp,
+          lightBlurVariance: quality.laplacianVariance,
+          busy: analyzing,
+          motionHigh: motion.motion >= 0.85,
+          sinceLastAnalyseMs: now - lastAnalyze,
+        });
+        latest = { ...latest!, pipeline: { ...pipeline.getState() } };
+        onResult?.(latest);
+        void 0;
         // Mildly blurry frames are enhanced (unsharp mask) and analysed;
         // only severe blur is skipped.
         const usableFrame = quality.sharp || quality.laplacianVariance >= 12;
@@ -170,17 +193,19 @@ async function tick() {
               });
           }
         }
-        if (usableFrame && usableMotion && !analyzing && now - lastAnalyze >= interval) {
+        if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
+          const startedAt = Date.now();
           try {
-            const result = await runAnalysis(canvas, quality, latest);
+            const result = await runAnalysis(canvas, quality, latest!);
             if (result) {
               latest = result;
               latest.motion = motion;
               latest.busy = false;
               onResult?.(result);
             }
+            pipeline.record(Date.now() - startedAt);
             lastAnalyze = Date.now(); // cooldown starts when inference finishes
           } finally {
             analyzing = false;
@@ -231,6 +256,20 @@ function boxIou(a: DetectedObject, b: DetectedObject): number {
   const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
   const union = aw * ah + bw * bh - inter;
   return union > 0 ? inter / union : 0;
+}
+
+function deriveSceneLayer(objects: DetectedObject[], relations: Relationship[], frameW: number, frameH: number) {
+  const surfaces = inferSupportSurfaces(objects, frameW, frameH);
+  const zones = deriveZones(objects, frameW, frameH);
+  const narrative = describeScene(objects, relations, surfaces, zones).paragraphs;
+  return { surfaces, zones, narrative };
+}
+
+function trackLayer(objects: DetectedObject[]) {
+  const tracks = tracker.update(objects as TrackedDetection[]).map((t) => ({
+    trackId: t.trackId, label: t.label, confidence: t.smearedConfidence ?? t.confidence, stable: t.stable,
+  }));
+  return tracks;
 }
 
 /** Hierarchical region inspection: crop each large furniture region, upscale,
@@ -339,9 +378,12 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const scene = classifyScene(stable);
     const relationships = deriveRelationships(stable);
     const timestamp = Date.now();
+    const { surfaces, zones, narrative } = deriveSceneLayer(stable, relationships, target.width, target.height);
     const result: AnalysisResult = {
       timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
+      tracks: trackLayer(stable), surfaces, zones, narrative,
       status: "ok", ai: "ensemble", busy: false,
+      pipeline: { ...pipeline.getState() },
       engineLabel: sources.length
         ? `Ensemble · ${sources.length} model${sources.length === 1 ? "" : "s"} (${sources.map((src) => src.engine).join(" + ")})`
         : "Ensemble · load models in Settings",
@@ -384,6 +426,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             details: analysis.scene.details,
           };
           const timestamp = Date.now();
+          const layer = deriveSceneLayer(objects, relationships, canvas.width, canvas.height);
           const result: AnalysisResult = {
             timestamp,
             sharp: quality.sharp,
@@ -391,8 +434,13 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             scene,
             relationships,
             quality,
+            tracks: trackLayer(objects),
+            surfaces: layer.surfaces,
+            zones: layer.zones,
+            narrative: layer.narrative,
             status: "ok",
             ai: "nemotron", busy: false,
+            pipeline: { ...pipeline.getState() },
             frameW: canvas.width, frameH: canvas.height,
             ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
             engineLabel: "Nemotron VL 120B · NVIDIA free",
@@ -519,7 +567,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
 
     if (status === "error" && !objects.length) {
-      return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [] };
+      return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] };
     }
     // stabilize across frames — kills jitter without a heavy tracker
     const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
@@ -529,13 +577,17 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const scene = classifyScene(stable);
     const relationships = deriveRelationships(stable);
 
+    const { surfaces, zones, narrative } = deriveSceneLayer(stable, relationships, target.width, target.height);
     const result: AnalysisResult = {
       timestamp: Date.now(),
       sharp: quality.sharp,
       scene,
       relationships,
       quality,
+      tracks: trackLayer(stable),
+      surfaces, zones, narrative,
       status: "ok", busy: false,
+      pipeline: { ...pipeline.getState() },
       ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
       frameW: target.width, frameH: target.height,
       ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
@@ -560,6 +612,6 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     return result;
   } catch (err: any) {
-    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", busy: false, engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [] };
+    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", busy: false, engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] };
   }
 }

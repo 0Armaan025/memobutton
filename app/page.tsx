@@ -4,24 +4,25 @@ import { useEffect, useState } from "react";
 import CameraFeed from "@/components/CameraFeed";
 import ConsentGate from "@/components/ConsentGate";
 import CameraIndicator from "@/components/CameraIndicator";
-import { Skeleton as Skel, ConfidenceRing, EmptyState, StatusDot } from "@/components/ui";
+import { Skeleton as Skel, ConfidenceRing, EmptyState, StatusDot, PageHeader, SectionHeader } from "@/components/ui";
 import { getLatestAnalysis } from "@/lib/analysis";
 import { getModelName } from "@/lib/detect";
 import { getAllObjects, type StoredObject } from "@/lib/memory";
-import { Brain, ShieldCheck, History, Camera, Sparkles, ArrowRight, Search, Sun } from "lucide-react";
+import { Brain, ShieldCheck, History, Camera, Sparkles, ArrowRight, Search, ScanEye } from "lucide-react";
 import type { AnalysisResult } from "@/lib/analysis";
 
 function greeting(): string {
-  const h = new Date().getHours();
-  if (h < 5) return "Up late";
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
+  const hour = new Date().getHours();
+  if (hour < 5) return "Up late";
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
   return "Good evening";
 }
 
 function todayCount(objects: StoredObject[]): number {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  return objects.filter((o) => o.lastSeenTimestamp >= start.getTime()).length;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return objects.filter((object) => object.lastSeenTimestamp >= start.getTime()).length;
 }
 
 export default function Dashboard() {
@@ -37,149 +38,195 @@ export default function Dashboard() {
       .then((all) => { if (!cancelled) setObjects(all); })
       .catch(() => setObjects([]))
       .finally(() => { if (!cancelled) setLoading(false); });
-    const t = setInterval(() => setAnalysis(getLatestAnalysis()), 2000);
+    const timer = setInterval(() => setAnalysis(getLatestAnalysis()), 2000);
     setNow(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
-    return () => { cancelled = true; clearInterval(t); };
+    return () => { cancelled = true; clearInterval(timer); };
   }, []);
 
   useEffect(() => {
     const urls: string[] = [];
     const next: Record<string, string> = {};
-    for (const o of objects.slice(0, 3)) {
-      if (o.lastImageBlob) { const u = URL.createObjectURL(o.lastImageBlob); urls.push(u); next[o.objectId] = u; }
+    for (const object of objects.slice(0, 3)) {
+      if (object.lastImageBlob) {
+        const url = URL.createObjectURL(object.lastImageBlob);
+        urls.push(url);
+        next[object.objectId] = url;
+      }
     }
     setThumbs(next);
-    return () => { for (const u of urls) URL.revokeObjectURL(u); };
+    return () => { for (const url of urls) URL.revokeObjectURL(url); };
   }, [objects]);
 
   const recent = objects.slice(0, 3);
-  const verified = objects.filter((o) => o.status === "VERIFIED").length;
+  const verified = objects.filter((object) => object.status === "VERIFIED").length;
   const today = todayCount(objects);
   const tfModel = getModelName();
 
   return (
-    <>
+    <div className="page-stack">
       <CameraIndicator />
 
-      <header className="mb-4 flex items-center justify-between gap-3 md:mb-6">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[var(--muted)]">{greeting()}</p>
-          <h1 className="mt-0.5 bg-gradient-to-r from-[#5eead4] via-[#a7f3d0] to-[#818cf8] bg-clip-text text-[1.75rem] font-black leading-none tracking-tight text-transparent md:text-[2.5rem]">
-            MEMOBUTTON
-          </h1>
-          <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--muted)] md:text-sm">
-            <Sun className="h-3.5 w-3.5" /> {now || "—"} · on-device only
-          </p>
-        </div>
-        <span className="chip"><ShieldCheck className="h-3.5 w-3.5 text-[#34d399]" /> Local-only</span>
-      </header>
+      <PageHeader
+        eyebrow="MEMOBUTTON · Today"
+        title={`${greeting()}.`}
+        description="Review what you saw, search your visual memory, and keep the camera ready when you need it."
+        icon={Brain}
+        actions={
+          <>
+            <span className="chip"><ShieldCheck className="h-3.5 w-3.5 text-[var(--green)]" aria-hidden="true" /> Local-only</span>
+            <Link href="/analysis" className="btn btn-primary">
+              <ScanEye className="h-4 w-4" aria-hidden="true" /> Open live analysis
+            </Link>
+          </>
+        }
+      />
 
-      <div className="grid gap-4 lg:gap-6 xl:grid-cols-[1.35fr_1fr]">
-        {/* LEFT: camera + AI status */}
-        <div className="space-y-4 md:space-y-5">
-          {/* live camera hero */}
-          <ConsentGate><CameraFeed /></ConsentGate>
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,1fr)]">
+        <section className="space-y-4" aria-labelledby="camera-hero-title">
+          <SectionHeader
+            eyebrow="Camera"
+            title="Keep the moment in view"
+            titleId="camera-hero-title"
+            description="Start the camera for live object detection and automatic memory capture."
+          />
+          <ConsentGate>
+            <CameraFeed />
+          </ConsentGate>
+        </section>
 
-          {/* AI status */}
-          <section className="card card-hover p-4 md:p-5">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Sparkles className="h-4 w-4 text-[var(--accent)]" /> AI status
-              </h2>
+        <aside className="card overflow-hidden" aria-label="Memory overview">
+          <div className="p-4 md:p-5">
+            <Link href="/memory" className="group flex min-h-12 items-center gap-3 rounded-xl border border-[var(--line)] bg-white/[0.025] p-3 transition hover:border-[var(--line-strong)] hover:bg-white/[0.045]">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)]/10 text-[var(--accent)]" aria-hidden="true">
+                <Search className="h-4.5 w-4.5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[var(--type-13)] font-bold">Search your memory</span>
+                <span className="mt-0.5 block truncate text-[var(--type-12)] text-[var(--muted)]">Try “Where is my blue bottle?”</span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted-2)] transition group-hover:translate-x-0.5 group-hover:text-[var(--text)]" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <hr className="divider" />
+
+          <section className="p-4 md:p-5" aria-labelledby="ai-status-heading">
+            <SectionHeader
+              eyebrow="AI status"
+              title="Live understanding"
+              titleId="ai-status-heading"
+            />
+            <div className="mt-3 flex justify-end">
               <span className="chip">
                 <StatusDot tone={analysis?.ai === "nemotron" ? "accent" : "gray"} />
                 {analysis?.engineLabel ?? `TensorFlow · ${tfModel.replace("_", " ")}`}
               </span>
             </div>
+
             {analysis ? (
-              <div className="mt-3 flex items-center gap-4">
-                <ConfidenceRing confidence={analysis.scene.confidence} size={56} />
+              <div className="mt-4 flex items-center gap-4">
+                <ConfidenceRing confidence={analysis.scene.confidence} size={58} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-base font-semibold md:text-lg">{analysis.scene.label}</p>
-                  <p className="mt-0.5 truncate text-xs text-[var(--muted)] md:text-sm">
-                    {analysis.objects.length > 0 ? analysis.objects.slice(0, 4).map((o) => o.label).join(" · ") : "No objects detected"}
+                  <p className="truncate text-[var(--type-17)] font-bold">{analysis.scene.label}</p>
+                  <p className="mt-1 truncate text-[var(--type-13)] text-[var(--muted)]">
+                    {analysis.objects.length > 0 ? analysis.objects.slice(0, 4).map((object) => object.label).join(" · ") : "No objects detected"}
                   </p>
-                  <p className="mt-1 text-[10px] text-[var(--muted-2)]">
+                  <p className="mt-1.5 text-[var(--type-12)] text-[var(--muted-2)]">
                     {analysis.motion?.viewpointDrift ? "Camera moving — paused" : analysis.sharp ? "Sharpest frame this second" : "Frame too blurry — detection paused"}
                   </p>
                 </div>
               </div>
             ) : (
-              <p className="mt-3 text-xs text-[var(--muted)]">Start the camera on the Live tab to begin.</p>
+              <div className="mt-4 rounded-xl border border-dashed border-[var(--line-strong)] p-4">
+                <p className="text-[var(--type-13)] font-semibold">No live frame yet</p>
+                <p className="mt-1 text-[var(--type-12)] leading-relaxed text-[var(--muted)]">Start the camera to see scene confidence and detected objects here.</p>
+              </div>
             )}
-            <Link href="/analysis" className="mt-3 block text-center text-xs font-semibold text-[var(--accent)]">
-              Open live analysis →
+
+            <Link href="/analysis" className="text-action mt-3">
+              Open live analysis <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </section>
-        </div>
 
-        {/* RIGHT: memory */}
-        <div className="space-y-4 md:space-y-5">
-          <section className="card card-hover p-4 md:p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-bold"><Brain className="h-4 w-4 text-[var(--accent)]" /> Memory</h2>
-              <Link href="/memory" className="text-xs font-semibold text-[var(--accent)]">Open</Link>
+          <hr className="divider" />
+
+          <section className="p-4 md:p-5" aria-labelledby="memory-summary-heading">
+            <SectionHeader
+              eyebrow="Memory"
+              title="Recent remembers"
+              titleId="memory-summary-heading"
+              actions={
+                <Link href="/memory" className="text-action">
+                  View all <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              }
+            />
+
+            <div className="mt-4">
+              {loading ? (
+                <div className="space-y-2" aria-label="Loading memory summary">
+                  <Skel className="h-[4.5rem]" />
+                  <Skel className="h-[4.5rem]" />
+                </div>
+              ) : objects.length === 0 ? (
+                <EmptyState
+                  icon={Brain}
+                  title="No memories yet"
+                  message="Point the camera at your belongings. Objects, scenes, and relationships are saved automatically."
+                  ctaLabel="Start live analysis"
+                  onCta={() => window.location.href = "/analysis"}
+                />
+              ) : (
+                <>
+                  <div className="metric-grid">
+                    <div className="metric">
+                      <p className="metric__value">{objects.length}</p>
+                      <p className="metric__label">Objects</p>
+                    </div>
+                    <div className="metric">
+                      <p className="metric__value text-[var(--accent)]">{verified}</p>
+                      <p className="metric__label">Verified</p>
+                    </div>
+                    <div className="metric">
+                      <p className="metric__value text-[var(--accent-2)]">{today}</p>
+                      <p className="metric__label">Today</p>
+                    </div>
+                  </div>
+
+                  <div className="object-list mt-4">
+                    {recent.map((object) => (
+                      <Link key={object.objectId} href={`/memory?object=${object.objectId}`} className="object-row no-underline">
+                        {thumbs[object.objectId] ? (
+                          <span className="evidence-thumb">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={thumbs[object.objectId]} alt="" />
+                          </span>
+                        ) : (
+                          <span className="evidence-thumb evidence-thumb__placeholder" aria-hidden="true">
+                            <Camera className="h-4 w-4" />
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[var(--type-13)] font-semibold">{object.name}</span>
+                          <span className="mt-1 block truncate text-[var(--type-12)] text-[var(--muted)]">
+                            {object.lastSeenScene} · {new Date(object.lastSeenTimestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                          </span>
+                        </span>
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted-2)]" aria-hidden="true" />
+                      </Link>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
-
-            {loading ? (
-              <div className="space-y-2"><Skel className="h-14" /><Skel className="h-14" /></div>
-            ) : objects.length === 0 ? (
-              <EmptyState
-                icon={Brain}
-                title="No memories yet"
-                message="Point the camera at your belongings — objects, scenes and relationships are saved automatically."
-                ctaLabel="Start live analysis"
-                onCta={() => window.location.href = "/analysis"}
-              />
-            ) : (
-              <>
-                <div className="mb-3 grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
-                    <p className="text-xl font-black md:text-2xl">{objects.length}</p>
-                    <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Objects</p>
-                  </div>
-                  <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
-                    <p className="text-xl font-black text-[var(--accent)] md:text-2xl">{verified}</p>
-                    <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Verified</p>
-                  </div>
-                  <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-3">
-                    <p className="text-xl font-black text-[var(--accent-2)] md:text-2xl">{today}</p>
-                    <p className="mt-0.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">Today</p>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {recent.map((o) => (
-                    <Link key={o.objectId} href={`/memory?object=${o.objectId}`} className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-2.5 transition hover:border-[var(--line-strong)]">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--panel-3)]">
-                        <Camera className="h-4 w-4 text-[var(--muted)]" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{o.name}</p>
-                        <p className="truncate text-[10px] text-[var(--muted)]">{o.lastSeenScene} · {new Date(o.lastSeenTimestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
-                      </div>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-[var(--muted-2)]" />
-                    </Link>
-                  ))}
-                </div>
-              </>
-            )}
           </section>
-
-          <Link href="/memory" className="card card-hover flex items-center gap-3 p-4">
-            <Search className="h-5 w-5 text-[var(--accent)]" />
-            <div className="flex-1">
-              <p className="text-sm font-bold">Search your memory</p>
-              <p className="text-xs text-[var(--muted)]">&ldquo;Where is my blue bottle?&rdquo;</p>
-            </div>
-            <ArrowRight className="h-4 w-4 text-[var(--muted-2)]" />
-          </Link>
-        </div>
+        </aside>
       </div>
 
-      <footer className="mt-6 flex items-center justify-center gap-2 text-center text-[10px] text-[var(--muted-2)] md:hidden">
-        <History className="h-3 w-3" />
-        <span>Frames stay on your device · This is a personal prototype, not a science exhibit</span>
+      <footer className="flex items-center justify-center gap-2 pt-2 text-center text-[var(--type-12)] leading-relaxed text-[var(--muted-2)] md:hidden">
+        <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Frames stay on your device. This is a personal prototype, not a science exhibit.</span>
       </footer>
-    </>
+    </div>
   );
 }

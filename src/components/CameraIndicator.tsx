@@ -17,10 +17,11 @@ export default function CameraIndicator() {
   if (!indicatorEnabled) return null;
   if (state.status !== "active" && state.status !== "paused") return null;
   const active = state.status === "active";
+
   return (
-    <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-black/55 px-3.5 py-1.5 backdrop-blur">
-      <span className="rec-dot h-2 w-2 rounded-full" style={{ background: active ? "#f87171" : "#fbbf24" }} />
-      <span className="text-[10px] font-bold tracking-[0.2em] text-white">{active ? "REC · CAMERA ON" : "PAUSED"}</span>
+    <div className="mb-4 inline-flex min-h-8 items-center gap-2 rounded-full border border-[var(--line)] bg-black/65 px-3 py-1.5 text-white backdrop-blur" role="status" aria-live="polite">
+      <span className="rec-dot h-2 w-2 rounded-full" style={{ background: active ? "#f87171" : "#fbbf24" }} aria-hidden="true" />
+      <span className="text-[var(--type-12)] font-bold tracking-[0.14em]">{active ? "REC · CAMERA ON" : "PAUSED"}</span>
     </div>
   );
 }

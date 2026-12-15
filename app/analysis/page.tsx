@@ -4,11 +4,12 @@ import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, at
 import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
 import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
+import SceneGraphCard from "@/components/SceneGraphCard";
 import RoomReportCard from "@/components/RoomReportCard";
 import CameraIndicator from "@/components/CameraIndicator";
 import ConsentGate from "@/components/ConsentGate";
-import { Pill, StatusDot } from "@/components/ui";
-import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkles, Brain, AlertCircle } from "lucide-react";
+import { Notice, PageHeader, Pill, Skeleton as Skel, SparkBar, StatusDot } from "@/components/ui";
+import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkles, Brain } from "lucide-react";
 import { getModelName } from "@/lib/detect";
 import { isAutoObserveEnabled } from "@/lib/settings";
 import { hasConsent } from "@/components/ConsentGate";
@@ -28,9 +29,13 @@ export default function AnalysisPage() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const lastUiRef = useRef(0);
-  const pushAnalysis = (r: AnalysisResult) => {
-    const n = Date.now();
-    if (n - lastUiRef.current >= 600) { lastUiRef.current = n; setAnalysis(r); }
+
+  const pushAnalysis = (result: AnalysisResult) => {
+    const now = Date.now();
+    if (now - lastUiRef.current >= 600) {
+      lastUiRef.current = now;
+      setAnalysis(result);
+    }
   };
 
   useEffect(() => {
@@ -89,15 +94,15 @@ export default function AnalysisPage() {
     if (!hasConsent()) { setNotice("Accept the consent above first, then scan text."); return; }
     if (!getOcrEnabled()) { setNotice("OCR is off — enable it in Settings → Detection tuning."); return; }
     if (ocrBusy) return;
-    const c = captureFrame(1024, 576);
-    if (!c) { setNotice("Camera is off — start analysis first, then scan text."); return; }
+    const canvas = captureFrame(1024, 576);
+    if (!canvas) { setNotice("Camera is off — start analysis first, then scan text."); return; }
     setOcrBusy(true);
     try {
-      const res = await recognizeText(c);
-      setOcrTextLocal(res.text || "");
-      if (res.status === "error") setNotice(`OCR failed: ${res.error ?? "unknown error"}`);
+      const result = await recognizeText(canvas);
+      setOcrTextLocal(result.text || "");
+      if (result.status === "error") setNotice(`OCR failed: ${result.error ?? "unknown error"}`);
     } finally {
-      releaseCanvas(c);
+      releaseCanvas(canvas);
       setOcrBusy(false);
     }
   }
@@ -133,185 +138,202 @@ export default function AnalysisPage() {
   const drift = motion >= 0.85;
 
   return (
-    <ConsentGate>
+    <div className="page-stack">
       <CameraIndicator />
-      <header className="mb-4 flex flex-wrap items-center gap-3 md:mb-6">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
-          <ScanEye className="h-5 w-5 shrink-0 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
-        </div>
-        <div className="min-w-0">
-          <h1 className="truncate text-xl font-black tracking-tight md:text-2xl">Live analysis</h1>
-          <p className="truncate text-xs text-[var(--muted)] md:text-sm">AI object + scene understanding</p>
-        </div>
-        <div className="ml-auto">
-          <Pill tone={isCloud || isOwl ? "accent" : "neutral"} className="text-[11px] md:text-xs">
-            {isCloud ? <Sparkles className="h-3 w-3" /> : <Brain className="h-3 w-3" />}
+
+      <PageHeader
+        eyebrow="Live"
+        title="Live analysis"
+        description="Watch the camera reason about objects, scenes, and spatial relationships in real time."
+        icon={ScanEye}
+        actions={
+          <Pill tone={isCloud || isOwl ? "accent" : "neutral"}>
+            {isCloud ? <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> : <Brain className="h-3.5 w-3.5" aria-hidden="true" />}
             {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
           </Pill>
-        </div>
-      </header>
+        }
+      />
 
-      <div className="grid gap-4 lg:gap-6 xl:grid-cols-[1.35fr_1fr]">
-        {/* video + controls */}
-        <div className="space-y-3">
-          <div
-            className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-black shadow-2xl shadow-black/50"
-            style={{ aspectRatio: aspectRatio ?? "16 / 9" }}
-          >
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                if (v.videoWidth > 0 && v.videoHeight > 0) setAspectRatio(v.videoWidth / v.videoHeight);
-              }}
-              className="absolute inset-0 h-full w-full object-cover"
-              style={{ transform: cam.facing === "front" ? "scaleX(-1)" : undefined }}
-            />
-            {observing && analysis && <Overlay objects={analysis.objects} frameW={analysis.frameW} frameH={analysis.frameH} />}
+      <ConsentGate>
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(20rem,1fr)]">
+          <section className="space-y-4" aria-label="Live camera workspace">
+            <div className="camera-shell">
+              <div className="camera-surface" style={{ aspectRatio: aspectRatio ?? "16 / 9" }}>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  onLoadedMetadata={(event) => {
+                    const video = event.currentTarget;
+                    if (video.videoWidth > 0 && video.videoHeight > 0) setAspectRatio(video.videoWidth / video.videoHeight);
+                  }}
+                  style={{ transform: cam.facing === "front" ? "scaleX(-1)" : undefined }}
+                />
+                {observing && analysis && <Overlay objects={analysis.objects} frameW={analysis.frameW} frameH={analysis.frameH} />}
 
-            {!isActive && !isPaused && !starting && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 text-center px-6">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)]">
-                  <CameraIcon className="h-8 w-8 text-[var(--muted)]" aria-hidden />
-                </div>
-                <p className="text-sm font-semibold text-[var(--text)]">Camera is off</p>
-                {cam.error && <p className="text-xs leading-relaxed text-red-300">{cam.error}</p>}
-              </div>
-            )}
-            {isPaused && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-                <span className="rounded-full bg-black/75 px-5 py-2 text-xs font-bold tracking-[0.3em] text-amber-300">PAUSED</span>
-              </div>
-            )}
-            {starting && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                <Loader2 className="h-8 w-8 animate-spin text-[var(--accent)]" />
-              </div>
-            )}
-
-            {drift && (
-              <div className="pointer-events-none absolute left-3 top-3 max-w-[75%] rounded-xl border border-amber-900/50 bg-black/80 px-3 py-2 backdrop-blur">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-amber-300">Camera moving</p>
-                <p className="mt-0.5 text-[10px] leading-relaxed text-amber-100/80">Hold still — detection paused until the frame stabilizes.</p>
-              </div>
-            )}
-
-            <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-full bg-black/75 px-3.5 py-1.5 backdrop-blur">
-              <Activity className="h-3 w-3 text-[var(--accent)]" />
-              <span className="text-[10px] font-bold tracking-widest text-white">{analysis?.busy ? "ANALYZING…" : observing ? "OBSERVING" : "IDLE"}</span>
-            </div>
-          </div>
-
-          {/* controls */}
-          <div className="flex flex-wrap gap-2">
-            {!observing && !isPaused && (
-              <button onClick={handleStart} disabled={starting} className="btn btn-primary flex-1 min-w-[180px]">
-                {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                Start analysis
-              </button>
-            )}
-            {observing && (
-              <button onClick={handleStop} className="btn flex-1 min-w-[140px] text-red-300" style={{ background: "rgba(248,113,113,0.1)", borderColor: "rgba(248,113,113,0.25)" }}>
-                <Square className="h-4 w-4" /> Stop
-              </button>
-            )}
-            {isPaused && (
-              <button onClick={handleResume} className="btn flex-1 min-w-[140px]" style={{ background: "rgba(52,211,153,0.14)", color: "#34d399", borderColor: "rgba(52,211,153,0.3)" }}>
-                <Play className="h-4 w-4" /> Resume
-              </button>
-            )}
-            {!isPaused && !observing && cam.status === "active" && (
-              <button onClick={handlePause} className="btn flex-1 min-w-[140px]" style={{ background: "rgba(251,191,36,0.12)", color: "#fbbf24", borderColor: "rgba(251,191,36,0.25)" }}>
-                Pause observation
-              </button>
-            )}
-          </div>
-
-          {analysis?.status === "error" && (
-            <p className="flex items-start gap-2 rounded-xl border border-red-900/50 bg-red-950/40 px-4 py-2.5 text-xs text-red-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              Analysis error: {analysis.error ?? "unknown"} — memory still updates on sharp frames.
-            </p>
-          )}
-          {analysis?.enhanced && (
-            <p className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">
-              <StatusDot tone="accent" /> Frame was shaky — enhanced (unsharp mask) before analysis.
-            </p>
-          )}
-          {analysis?.quality && analysis.quality.laplacianVariance < 12 && !drift && (
-            <p className="flex items-center gap-2 rounded-xl border border-amber-900/50 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-300">
-              <StatusDot tone="amber" /> Frame too blurry even after enhancement — hold steadier for a clearer shot.
-            </p>
-          )}
-        </div>
-
-        {/* scene side */}
-        <div className="space-y-3">
-          <div className="card p-4 md:p-5">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Frame stats</p>
-            {(() => {
-              const q = analysis?.quality;
-              const rows = [
-                { label: "Sharpness", value: q ? Math.round(q.score * 100) : 0, tone: "var(--accent)" },
-                { label: "Motion", value: Math.round(motion * 100), tone: motion >= 0.35 ? "#fbbf24" : "var(--accent)" },
-                { label: "Brightness", value: q ? Math.round((q.brightness / 255) * 100) : 0, tone: "#818cf8" },
-              ];
-              return (
-                <div className="mt-3 space-y-2.5">
-                  {rows.map((row) => (
-                    <div key={row.label}>
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-[var(--muted)]">{row.label}</span>
-                        <span className="font-bold">{row.value}%</span>
-                      </div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--panel-3)]">
-                        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(2, Math.min(100, row.value))}%`, background: row.tone }} />
-                      </div>
+                {!isActive && !isPaused && !starting && (
+                  <div className="camera-empty">
+                    <div className="camera-empty__icon">
+                      <CameraIcon className="h-7 w-7" aria-hidden="true" />
                     </div>
-                  ))}
-                  <p className="pt-1 text-[11px] text-[var(--muted)]">
-                    {analysis ? `${analysis.objects.length} objects · ${analysis.frameW}×${analysis.frameH} frame · updated ${new Date(analysis.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}` : "Start analysis to see live frame stats."}
-                  </p>
+                    <p className="text-[var(--type-15)] font-semibold text-[var(--text)]">Camera is off</p>
+                    <p className="max-w-sm text-[var(--type-13)] leading-relaxed text-[var(--muted)]">Start analysis to detect objects and build memory from sharp frames.</p>
+                    {cam.error && <p className="max-w-sm text-[var(--type-13)] leading-relaxed text-red-300">{cam.error}</p>}
+                  </div>
+                )}
+                {isPaused && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/55">
+                    <span className="rounded-full border border-amber-400/30 bg-black/80 px-5 py-2 text-[var(--type-12)] font-bold tracking-[0.24em] text-amber-300">PAUSED</span>
+                  </div>
+                )}
+                {starting && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                    <Loader2 className="h-8 w-8 animate-spin text-[var(--accent)]" aria-label="Starting camera" />
+                  </div>
+                )}
+                {drift && (
+                  <div className="camera-overlay-chip !max-w-[75%] !whitespace-normal !text-left">
+                    <span className="block font-bold text-amber-300">Camera moving</span>
+                    <span className="mt-0.5 block font-normal text-amber-100/85">Hold still. Detection resumes when the frame stabilizes.</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="camera-status-bar" aria-label="Analysis status" aria-live="polite">
+                <span className="chip camera-status-bar__lead">
+                  <Activity className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  {analysis?.busy ? "ANALYZING" : observing ? "OBSERVING" : isPaused ? "PAUSED" : "IDLE"}
+                </span>
+                <span className="chip">{cam.facing.toUpperCase()}</span>
+                {cam.resolution && <span className="chip">{cam.resolution.width}×{cam.resolution.height}</span>}
+                {cam.fps !== null && <span className="chip">{Math.round(cam.fps)} FPS</span>}
+              </div>
+
+              <div className="camera-actions">
+                {!observing && !isPaused && (
+                  <button type="button" onClick={handleStart} disabled={starting} className="btn btn-primary camera-actions__primary">
+                    {starting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
+                    Start analysis
+                  </button>
+                )}
+                {observing && (
+                  <button type="button" onClick={handleStop} className="btn btn-danger-quiet camera-actions__primary">
+                    <Square className="h-4 w-4" aria-hidden="true" /> Stop
+                  </button>
+                )}
+                {isPaused && (
+                  <button type="button" onClick={handleResume} className="btn btn-success camera-actions__primary">
+                    <Play className="h-4 w-4" aria-hidden="true" /> Resume
+                  </button>
+                )}
+                {!isPaused && !observing && cam.status === "active" && (
+                  <button type="button" onClick={handlePause} className="btn btn-warning camera-actions__primary">
+                    Pause observation
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {notice && (
+              <Notice tone={notice?.startsWith("OCR failed") ? "danger" : "info"}>
+                {notice}
+              </Notice>
+            )}
+            {analysis?.status === "error" && (
+              <Notice tone="danger" title="Analysis error">
+                {analysis.error ?? "unknown"} — memory still updates on sharp frames.
+              </Notice>
+            )}
+            {analysis?.enhanced && (
+              <Notice tone="info">
+                <span className="inline-flex items-center gap-2"><StatusDot tone="accent" /> Frame was shaky and was enhanced before analysis.</span>
+              </Notice>
+            )}
+            {analysis?.quality && analysis.quality.laplacianVariance < 12 && !drift && (
+              <Notice tone="warning">
+                Frame remains too blurry even after enhancement. Hold steadier for a clearer shot.
+              </Notice>
+            )}
+          </section>
+
+          <div className="space-y-4">
+            <section className="card p-4 md:p-5" aria-labelledby="frame-stats-title">
+              <p className="eyebrow mb-1.5">Frame stats</p>
+              <h2 id="frame-stats-title" className="section-header__title">Live capture quality</h2>
+              {starting ? (
+                <div className="mt-4 space-y-3" aria-label="Loading frame stats">
+                  <Skel className="h-4 w-full" />
+                  <Skel className="h-4 w-full" />
+                  <Skel className="h-4 w-full" />
                 </div>
-              );
-            })()}
-          </div>
+              ) : (
+                <>
+                  <div className="mt-4 space-y-3">
+                    <SparkBar
+                      label="Sharpness"
+                      value={analysis?.quality ? analysis.quality.score : 0}
+                      tone={analysis?.quality && analysis.quality.score < 0.5 ? "amber" : "accent"}
+                    />
+                    <SparkBar
+                      label="Motion"
+                      value={motion}
+                      tone={motion >= 0.35 ? "amber" : "accent"}
+                    />
+                    <SparkBar
+                      label="Brightness"
+                      value={analysis?.quality ? analysis.quality.brightness / 255 : 0}
+                      tone="indigo"
+                    />
+                  </div>
+                  <p className="mt-4 border-t border-[var(--line)] pt-3 text-[var(--type-12)] leading-relaxed text-[var(--muted)]">
+                    {analysis
+                      ? `${analysis.objects.length} objects · ${analysis.frameW}×${analysis.frameH} frame · updated ${new Date(analysis.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`
+                      : "Start analysis to see live frame stats."}
+                  </p>
+                </>
+              )}
+            </section>
 
-          {notice && <p className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-2.5 text-xs text-[var(--accent)]">{notice}</p>}
-
-      {analysis && <SceneCard
-            scene={analysis.scene}
-            relationships={analysis.relationships}
-            ai={analysis.ai}
-            engineLabel={analysis.engineLabel}
-            description={analysis.description}
-            composites={analysis.composites}
-            objects={analysis.objects}
-            ocrText={ocrTextLocal ?? analysis.ocrText}
-            ocrWords={ocrTextLocal ? ocrTextLocal.split(/\s+/).filter(Boolean).length : analysis.ocrWords}
-            ocrBusy={ocrBusy}
-            onScanText={handleScanText}
-            onReportFalse={(label) => {
-              suppressLabel(label);
-              setNotice(`Hidden "${label}" — it will no longer be detected. Undo in Settings.`);
-              setTimeout(() => setNotice(null), 5000);
-            }}
-          />}
-
-          {analysis && (
-            <RoomReportCard
-              objects={analysis.objects}
+            {analysis && <SceneCard
+              scene={analysis.scene}
               relationships={analysis.relationships}
-              frameW={analysis.frameW}
-              frameH={analysis.frameH}
-            />
-          )}
+              ai={analysis.ai}
+              engineLabel={analysis.engineLabel}
+              description={analysis.description}
+              composites={analysis.composites}
+              objects={analysis.objects}
+              ocrText={ocrTextLocal ?? analysis.ocrText}
+              ocrWords={ocrTextLocal ? ocrTextLocal.split(/\s+/).filter(Boolean).length : analysis.ocrWords}
+              ocrBusy={ocrBusy}
+              onScanText={handleScanText}
+              onReportFalse={(label) => {
+                suppressLabel(label);
+                setNotice(`Hidden "${label}" — it will no longer be detected. Undo in Settings.`);
+                setTimeout(() => setNotice(null), 5000);
+              }}
+            />}
 
+            {analysis && (
+              <SceneGraphCard
+                objects={analysis.objects}
+                relations={analysis.relationships}
+                frameW={analysis.frameW}
+                frameH={analysis.frameH}
+              />
+            )}
+
+            {analysis && (
+              <RoomReportCard
+                objects={analysis.objects}
+                relationships={analysis.relationships}
+                frameW={analysis.frameW}
+                frameH={analysis.frameH}
+              />
+            )}
+          </div>
         </div>
-      </div>
-    </ConsentGate>
+      </ConsentGate>
+    </div>
   );
 }

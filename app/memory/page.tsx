@@ -1,27 +1,60 @@
 "use client";
-import { useEffect, useState, Suspense } from "react";
+import { useCallback, useEffect, useState, Suspense } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { EmptyState, Pill, Skeleton as Skel, StatusDot } from "@/components/ui";
+import { EmptyState, Notice, PageHeader, Pill, SectionHeader, Skeleton as Skel } from "@/components/ui";
 import { getAllObjects, getObject, deleteObject, type StoredObject } from "@/lib/memory";
 import { searchMemories, honestNotFoundAnswer, type SearchableObject, type SearchResult } from "@/lib/search";
-import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch, Sparkles, Trash2 } from "lucide-react";
+import { Brain, Search, Clock, MapPin, History, ShieldCheck, CircleAlert, ChevronLeft, ScanSearch, Sparkles, Trash2, Camera, PencilLine, X, ScanEye } from "lucide-react";
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function formatTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack: () => void; onClose?: () => void }) {
+function EvidenceThumbnail({ blob, alt }: { blob: Blob | null; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!blob) {
+      setUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [blob]);
+
+  if (url) {
+    return (
+      <span className="evidence-thumb">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={url} alt={alt} />
+      </span>
+    );
+  }
+
+  return (
+    <span className="evidence-thumb evidence-thumb__placeholder" aria-hidden="true">
+      <Camera className="h-4 w-4" />
+    </span>
+  );
+}
+
+function ObjectDetail({ objectId, onBack, onClose, onDeleted }: { objectId: string; onBack: () => void; onClose?: () => void; onDeleted: (objectId: string) => void }) {
   const [obj, setObj] = useState<StoredObject | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    getObject(objectId).then((o) => {
+    setLoading(true);
+    getObject(objectId).then((object) => {
       if (cancelled) return;
-      if (!o) { onBack(); return; }
-      setObj(o);
-      if (o.lastImageBlob) setImageUrl(URL.createObjectURL(o.lastImageBlob));
+      if (!object) { onBack(); return; }
+      setObj(object);
+      setLoading(false);
+      if (object.lastImageBlob) setImageUrl(URL.createObjectURL(object.lastImageBlob));
     }).catch(() => onBack());
     return () => { cancelled = true; };
   }, [objectId, onBack]);
@@ -30,97 +63,133 @@ function ObjectDetail({ objectId, onBack, onClose }: { objectId: string; onBack:
     return () => { if (imageUrl) URL.revokeObjectURL(imageUrl); };
   }, [imageUrl]);
 
+  if (loading) {
+    return (
+      <div className="card space-y-3 p-4" aria-label="Loading object details">
+        <Skel className="h-6 w-1/3" />
+        <Skel className="aspect-video w-full" />
+        <Skel className="h-24 w-full" />
+      </div>
+    );
+  }
+
   if (!obj) return null;
   const latest = obj.history[obj.history.length - 1];
 
   return (
-    <div className="space-y-3">
-      <button onClick={onBack} className="flex items-center gap-1 text-xs text-[var(--muted)]" aria-label="Back to memory">
-        <ChevronLeft className="h-4 w-4" /> Back
-      </button>
-
-      <header>
-        <h1 className="text-[1.75rem] font-black tracking-tight md:text-[2rem]">{obj.name}</h1>
-        <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-          <Pill tone={obj.status === "VERIFIED" ? "good" : obj.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
-            {obj.status === "VERIFIED" ? <ShieldCheck className="h-3.5 w-3.5" /> : <CircleAlert className="h-3.5 w-3.5" />}
-            {obj.status.replace("_", " ")}
-          </Pill>
-          <Pill tone="neutral">{Math.round(obj.confidence * 100)}% confidence</Pill>
-        </p>
-      </header>
-
-      {imageUrl && (
-        <div className="overflow-hidden rounded-xl border border-[var(--line)] bg-black">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={imageUrl} alt={`${obj.name} — latest evidence`} className="h-auto w-full" />
-        </div>
-      )}
-
-      <section className="card p-4">
-        <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Latest location</p>
-        <p className="mt-1 flex items-center gap-1.5 text-base font-semibold"><MapPin className="h-4 w-4 text-[var(--accent)]" /> {obj.lastSeenScene}</p>
-        <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-          <Clock className="h-3.5 w-3.5" />
-          {new Date(obj.lastSeenTimestamp).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}
-        </p>
-      </section>
-
-      <section className="card p-4">
-        <h2 className="mb-3 flex items-center gap-2 text-sm font-bold"><History className="h-4 w-4 text-[var(--muted)]" /> Sighting history</h2>
-        <ol className="space-y-2.5">
-          {[...obj.history].reverse().slice(0, 10).map((s) => (
-            <li key={s.id} className="border-l-2 border-[var(--line)] pl-3">
-              <p className="text-sm font-semibold">{s.sceneLabel}</p>
-              <p className="text-xs text-[var(--muted)]">
-                {new Date(s.timestamp).toLocaleString([], { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" })}
-                {" · "}{Math.round(s.confidence * 100)}% · {s.status.replace("_", " ")}
-              </p>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {latest?.notes && (
-        <section className="card p-4">
-          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Scene notes</p>
-          <p className="text-sm text-[var(--text)]">{latest.notes}</p>
-        </section>
-      )}
-
-      {latest?.relationships && latest.relationships.length > 0 && (
-        <section className="card p-4">
-          <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--muted)]">Latest relationships</p>
-          <ul className="space-y-1.5 text-sm">
-            {latest.relationships.slice(0, 6).map((r, i) => (
-              <li key={i}>
-                <span className="text-[var(--accent)]">{r.subject}</span>
-                <span className="text-[var(--muted)]"> {r.predicate.toLowerCase()} </span>
-                <span className="text-[var(--accent)]">{r.object}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <div className="flex gap-2">
-        <button onClick={() => setConfirmDelete((v) => !v)} className="btn btn-secondary flex-1 !text-red-300" style={{ borderColor: "rgba(248,113,113,0.3)" }}>
-          <Trash2 className="h-4 w-4" /> Remove this object
+    <article className="card overflow-hidden" aria-labelledby="memory-detail-title">
+      <div className="p-4 md:p-5">
+        <button type="button" onClick={onBack} className="text-action -ml-1 mb-3" aria-label="Back to memory">
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Back to memory
         </button>
-        {onClose && <button onClick={onClose} className="btn btn-secondary">Close</button>}
+
+        <header className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="eyebrow mb-1.5">Object detail</p>
+            <h1 id="memory-detail-title" className="truncate text-[var(--type-28)] font-black tracking-[-0.03em]">{obj.name}</h1>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <Pill tone={obj.status === "VERIFIED" ? "good" : obj.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
+                {obj.status === "VERIFIED" ? <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" /> : <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />}
+                {obj.status.replace("_", " ")}
+              </Pill>
+              <Pill tone="neutral">{Math.round(obj.confidence * 100)}% confidence</Pill>
+            </div>
+          </div>
+        </header>
+
+        {imageUrl && (
+          <div className="mt-4 overflow-hidden rounded-xl border border-[var(--line)] bg-black">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={imageUrl} alt={`${obj.name} — latest evidence`} className="aspect-video h-auto w-full object-cover" />
+          </div>
+        )}
       </div>
-      {confirmDelete && (
-        <p className="rounded-xl border border-red-900/50 bg-red-950/40 p-3 text-xs text-red-200">
-          This permanently deletes "{obj.name}" and all its sightings.
-          <button
-            onClick={async () => { await deleteObject(obj.objectId); onBack(); }}
-            className="btn btn-danger mt-2 w-full text-xs"
-          >
-            Confirm permanent delete
-          </button>
-        </p>
-      )}
-    </div>
+
+      <div className="space-y-5 border-t border-[var(--line)] p-4 md:p-5">
+        <section className="detail-section" aria-labelledby="latest-location-title">
+          <div>
+            <p id="latest-location-title" className="eyebrow">Latest location</p>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[var(--type-17)] font-semibold"><MapPin className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" /> {obj.lastSeenScene}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-[var(--type-13)] text-[var(--muted)]">
+              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {new Date(obj.lastSeenTimestamp).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}
+            </p>
+          </div>
+        </section>
+
+        <section className="detail-section border-t border-[var(--line)] pt-5" aria-labelledby="sighting-history-title">
+          <h2 id="sighting-history-title" className="section-header__title flex items-center gap-2"><History className="h-4 w-4 text-[var(--muted)]" aria-hidden="true" /> Sighting history</h2>
+          {obj.history.length > 0 ? (
+            <ol className="timeline">
+              {[...obj.history].reverse().slice(0, 10).map((sighting) => (
+                <li key={sighting.id} className="timeline__item">
+                  <p className="text-[var(--type-13)] font-semibold">{sighting.sceneLabel}</p>
+                  <p className="mt-0.5 text-[var(--type-12)] text-[var(--muted)]">
+                    {new Date(sighting.timestamp).toLocaleString([], { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" })}
+                    {" · "}{Math.round(sighting.confidence * 100)}% · {sighting.status.replace("_", " ")}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-[var(--type-13)] text-[var(--muted)]">No prior sightings recorded.</p>
+          )}
+        </section>
+
+        {latest?.notes && (
+          <section className="detail-section border-t border-[var(--line)] pt-5">
+            <p className="eyebrow">Scene notes</p>
+            <p className="text-[var(--type-13)] leading-relaxed text-[var(--text)]">{latest.notes}</p>
+          </section>
+        )}
+
+        {latest?.relationships && latest.relationships.length > 0 && (
+          <section className="detail-section border-t border-[var(--line)] pt-5">
+            <p className="eyebrow">Latest relationships</p>
+            <ul className="space-y-2 text-[var(--type-13)]">
+              {latest.relationships.slice(0, 6).map((relationship) => (
+                <li key={`${relationship.subject}-${relationship.predicate}-${relationship.object}`}>
+                  <span className="text-[var(--accent)]">{relationship.subject}</span>
+                  <span className="text-[var(--muted)]"> {relationship.predicate.toLowerCase()} </span>
+                  <span className="text-[var(--accent)]">{relationship.object}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="border-t border-[var(--line)] pt-5">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setConfirmDelete((value) => !value)} className="btn btn-danger-quiet flex-1">
+              <Trash2 className="h-4 w-4" aria-hidden="true" /> Remove object
+            </button>
+            <Link href="/corrections" className="btn btn-secondary flex-1 no-underline">
+              <PencilLine className="h-4 w-4" aria-hidden="true" /> Corrections
+            </Link>
+            {onClose && (
+              <button type="button" onClick={onClose} className="btn btn-ghost">
+                Close
+              </button>
+            )}
+          </div>
+
+          {confirmDelete && (
+            <div className="mt-3">
+              <Notice tone="danger" title="Permanent deletion">
+                This removes “{obj.name}” and all of its sightings from this device.
+              </Notice>
+              <button
+                type="button"
+                onClick={async () => { await deleteObject(obj.objectId); onDeleted(obj.objectId); onBack(); }}
+                className="btn btn-danger mt-3 w-full"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" /> Confirm permanent delete
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+    </article>
   );
 }
 
@@ -144,119 +213,149 @@ function MemoryContent() {
   }, []);
 
   useEffect(() => {
-    const q = query.trim();
-    if (!q) { setResultIds([]); return; }
-    const srch: SearchableObject[] = objects.map((o) => ({
-      objectId: o.objectId,
-      name: o.name,
-      label: o.label,
-      status: o.status,
-      confidence: o.confidence,
-      lastSeenTimestamp: o.lastSeenTimestamp,
-      lastSeenScene: o.lastSeenScene,
-      lastLocations: o.lastLocations,
-      history: o.history.map((h) => ({ timestamp: h.timestamp, sceneLabel: h.sceneLabel, ocrText: h.ocrText, notes: h.notes, relationships: h.relationships })),
+    const trimmedQuery = query.trim();
+    if (!trimmedQuery) { setResultIds([]); return; }
+    const searchableObjects: SearchableObject[] = objects.map((object) => ({
+      objectId: object.objectId,
+      name: object.name,
+      label: object.label,
+      status: object.status,
+      confidence: object.confidence,
+      lastSeenTimestamp: object.lastSeenTimestamp,
+      lastSeenScene: object.lastSeenScene,
+      lastLocations: object.lastLocations,
+      history: object.history.map((history) => ({ timestamp: history.timestamp, sceneLabel: history.sceneLabel, ocrText: history.ocrText, notes: history.notes, relationships: history.relationships })),
     }));
-    setResultIds(searchMemories(q, srch));
+    setResultIds(searchMemories(trimmedQuery, searchableObjects));
   }, [query, objects]);
 
   const displayed = query.trim()
-    ? objects.filter((o) => resultIds.some((r) => r.objectId === o.objectId))
+    ? objects.filter((object) => resultIds.some((result) => result.objectId === object.objectId))
     : objects;
   const firstAnswer = resultIds[0]?.answer;
+  const handleBack = useCallback(() => router.push("/memory"), [router]);
+  const handleClose = useCallback(() => router.push("/memory"), [router]);
+  const handleDeleted = useCallback((objectId: string) => {
+    setObjects((current) => current.filter((object) => object.objectId !== objectId));
+  }, []);
 
   return (
-    <div className="space-y-4 md:space-y-5">
-      <header className="flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--panel-2)] md:h-14 md:w-14">
-          <Brain className="h-5 w-5 text-[var(--accent)] md:h-6 md:w-6" aria-hidden />
-        </div>
-        <div>
-          <h1 className="text-xl font-black tracking-tight md:text-2xl">Memory</h1>
-          <p className="text-xs text-[var(--muted)] md:text-sm">{objects.length} saved object{objects.length === 1 ? "" : "s"}</p>
-        </div>
-      </header>
+    <div className="page-stack">
+      <PageHeader
+        eyebrow="Memory"
+        title="Your visual memory"
+        description="Search saved objects by name, place, or scene, then inspect the evidence behind every answer."
+        icon={Brain}
+      />
 
-      {/* search */}
-      <div className="flex items-center gap-2.5 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 shadow-lg shadow-black/30 transition focus-within:border-[var(--accent)]">
-        <Search className="h-4 w-4 shrink-0 text-[var(--muted)]" aria-hidden />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Where is my blue bottle?"
-          className="w-full bg-transparent text-sm outline-none md:text-base"
-          autoComplete="off"
-        />
-        {query && (
-          <button onClick={() => setQuery("")} className="text-xs text-[var(--muted)] hover:text-[var(--text)]" aria-label="Clear search">✕</button>
-        )}
-      </div>
-
-      {query.trim() && firstAnswer && (
-        <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
-          <p className="text-sm font-semibold leading-relaxed md:text-base">{firstAnswer}</p>
-          {resultIds[0] && (
-            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--muted)]">
-              <Sparkles className="h-3 w-3" /> {resultIds[0].tag} · {Math.round(resultIds[0].confidence * 100)}% · {resultIds[0].status.replace("_", " ")}
-            </p>
+      <section className="card p-3 md:p-4" aria-labelledby="memory-search-title">
+        <label id="memory-search-title" htmlFor="memory-search" className="sr-only">Search your memory</label>
+        <div className="flex min-h-12 items-center gap-3 rounded-xl border border-[var(--line-strong)] bg-black/30 px-3 transition focus-within:border-[var(--accent)] focus-within:shadow-[0_0_0_3px_rgba(94,234,212,0.14)]">
+          <Search className="h-5 w-5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+          <input
+            id="memory-search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Where is my blue bottle?"
+            className="min-w-0 flex-1 bg-transparent text-[var(--type-15)] text-[var(--text)] outline-none placeholder:text-[var(--muted-2)]"
+            autoComplete="off"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-white/[0.05] hover:text-[var(--text)]" aria-label="Clear search">
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           )}
         </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-1 pt-3">
+          <p className="text-[var(--type-12)] text-[var(--muted-2)]">Search uses only details stored on this device.</p>
+          <Link href="/analysis" className="text-action">
+            <ScanEye className="h-3.5 w-3.5" aria-hidden="true" /> Capture more
+          </Link>
+        </div>
+      </section>
+
+      {query.trim() && firstAnswer && (
+        <Notice tone="success" title="Best match">
+          <p className="text-[var(--type-15)] font-semibold">{firstAnswer}</p>
+          {resultIds[0] && (
+            <p className="mt-1.5 flex items-center gap-1.5 eyebrow">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> {resultIds[0].tag.replace("_", " ")} · {Math.round(resultIds[0].confidence * 100)}% · {resultIds[0].status.replace("_", " ")}
+            </p>
+          )}
+        </Notice>
       )}
 
       {query.trim() && !firstAnswer && (
-        <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
-          <p className="text-sm text-[var(--muted)]">{honestNotFoundAnswer(query)}</p>
-        </div>
+        <Notice tone="warning" title="No reliable match">
+          {honestNotFoundAnswer(query)}
+        </Notice>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_1.1fr]">
-        {/* list column */}
-        <div className="space-y-2">
-          {loading && (
-            <div className="space-y-2"><Skel className="h-16" /><Skel className="h-16" /><Skel className="h-16" /></div>
-          )}
-          {!loading && displayed.length === 0 && !query.trim() && (
-            <EmptyState
-              icon={ScanSearch}
-              title="No memories yet"
-              message="Point the camera at your belongings — objects, scenes and relationships are saved automatically."
-              ctaLabel="Start live analysis"
-              onCta={() => router.push("/analysis")}
-            />
-          )}
-          {displayed.map((o) => (
-            <button key={o.objectId} onClick={() => router.push(`/memory?object=${o.objectId}`)} className="card card-hover block w-full p-3 text-left">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold md:text-base">{o.name}</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                    <MapPin className="h-3 w-3 shrink-0" /> <span className="truncate">{o.lastSeenScene}</span>
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1.5">
-                  <Pill tone={o.status === "VERIFIED" ? "good" : o.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
-                    {o.status === "VERIFIED" ? "✓ Verified" : o.status === "NEEDS VERIFICATION" ? "Needs check" : "Unidentified"}
-                  </Pill>
-                  <p className="flex items-center gap-1 text-[10px] text-[var(--muted-2)]">
-                    <Clock className="h-3 w-3" /> {formatTime(o.lastSeenTimestamp)}
-                  </p>
-                </div>
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(18rem,0.9fr)_minmax(0,1.1fr)]">
+        <section className="space-y-3" aria-labelledby="memory-list-heading">
+          <SectionHeader
+            eyebrow="Saved objects"
+            title={query.trim() ? `${displayed.length} search result${displayed.length === 1 ? "" : "s"}` : `${objects.length} saved object${objects.length === 1 ? "" : "s"}`}
+            titleId="memory-list-heading"
+          />
+          <div className="object-list">
+            {loading && (
+              <div className="space-y-2" aria-label="Loading saved objects">
+                <Skel className="h-[4.5rem]" />
+                <Skel className="h-[4.5rem]" />
+                <Skel className="h-[4.5rem]" />
               </div>
-            </button>
-          ))}
-        </div>
+            )}
+            {!loading && displayed.length === 0 && !query.trim() && (
+              <EmptyState
+                icon={ScanSearch}
+                title="No memories yet"
+                message="Point the camera at your belongings. Objects, scenes, and relationships are saved automatically."
+                ctaLabel="Start live analysis"
+                onCta={() => router.push("/analysis")}
+              />
+            )}
+            {!loading && displayed.length === 0 && query.trim() && (
+              <EmptyState
+                icon={ScanSearch}
+                title="Nothing matched"
+                message="Try a simpler object name, a scene such as “kitchen”, or a shorter phrase."
+                ctaLabel="Clear search"
+                onCta={() => setQuery("")}
+              />
+            )}
+            {displayed.map((object) => (
+              <button key={object.objectId} type="button" onClick={() => router.push(`/memory?object=${object.objectId}`)} className="object-row">
+                <EvidenceThumbnail blob={object.lastImageBlob} alt={`${object.name} evidence`} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[var(--type-15)] font-semibold">{object.name}</span>
+                  <span className="mt-1 flex items-center gap-1.5 text-[var(--type-12)] text-[var(--muted)]">
+                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> <span className="truncate">{object.lastSeenScene}</span>
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col items-end gap-1.5">
+                  <Pill tone={object.status === "VERIFIED" ? "good" : object.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
+                    {object.status === "VERIFIED" ? "Verified" : object.status === "NEEDS VERIFICATION" ? "Needs check" : "Unidentified"}
+                  </Pill>
+                  <span className="flex items-center gap-1 text-[var(--type-12)] text-[var(--muted-2)]">
+                    <Clock className="h-3 w-3" aria-hidden="true" /> {formatTime(object.lastSeenTimestamp)}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
 
-        {/* detail column (desktop) / full below (mobile) */}
         {detailId ? (
-          <div className="md:sticky md:top-8 md:self-start">
-            <ObjectDetail objectId={detailId} onBack={() => router.push("/memory")} onClose={() => router.push("/memory")} />
+          <div className="xl:sticky xl:top-8 xl:self-start">
+            <ObjectDetail objectId={detailId} onBack={handleBack} onClose={handleClose} onDeleted={handleDeleted} />
           </div>
         ) : (
-          <div className="hidden md:block" aria-hidden>
-            <div className="empty-state flex flex-col items-center gap-3 h-full justify-center">
-              <ScanSearch className="h-10 w-10 text-[var(--muted-2)]" />
-              <p className="text-sm font-bold text-[var(--muted)]">Pick an object</p>
-              <p className="max-w-xs text-xs text-[var(--muted-2)]">Details, evidence image, timestamps and full history will appear here.</p>
+          <div className="hidden xl:block" aria-hidden="true">
+            <div className="empty-state h-full min-h-[24rem]">
+              <div className="empty-state__icon"><ScanSearch className="h-7 w-7" aria-hidden="true" /></div>
+              <p className="empty-state__title">Pick an object</p>
+              <p className="empty-state__message">Evidence, timestamps, relationships, and full sighting history appear here.</p>
             </div>
           </div>
         )}
@@ -267,7 +366,7 @@ function MemoryContent() {
 
 export default function MemoryPage() {
   return (
-    <Suspense fallback={<p className="text-sm text-[var(--muted)]">Loading…</p>}>
+    <Suspense fallback={<div className="page-stack"><Skel className="h-12 w-64" /><Skel className="h-20 w-full" /><Skel className="h-72 w-full" /></div>}>
       <MemoryContent />
     </Suspense>
   );
