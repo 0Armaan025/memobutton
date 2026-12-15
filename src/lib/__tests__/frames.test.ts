@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assessFrame, selectFrame, type FrameQuality } from "../frames";
+import { assessFrame, selectFrame, sceneSignature, signatureDelta, type FrameQuality } from "../frames";
 
 function makeFrame(width: number, height: number, fill: (x: number, y: number) => [number, number, number]) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -70,5 +70,33 @@ describe("selectFrame", () => {
 
   it("returns null for an empty list", () => {
     expect(selectFrame([])).toBeNull();
+  });
+});
+
+describe("sceneSignature / signatureDelta", () => {
+  it("identical frames have ~zero delta", () => {
+    const mk = () => makeFrame(96, 72, (x, y) => [x % 255, y % 255, 100] as [number, number, number]);
+    expect(signatureDelta(sceneSignature(mk()), sceneSignature(mk()))).toBeLessThan(0.001);
+  });
+
+  it("a very different frame has a large delta", () => {
+    const a = makeFrame(96, 72, () => [10, 10, 10] as [number, number, number]);
+    const b = makeFrame(96, 72, () => [240, 240, 240] as [number, number, number]);
+    expect(signatureDelta(sceneSignature(a), sceneSignature(b))).toBeGreaterThan(0.8);
+  });
+
+  it("a small movement is detected but stays below the same-scene threshold", () => {
+    const a = makeFrame(96, 72, (x, y) => [128, 128, 128] as [number, number, number]);
+    const b = makeFrame(96, 72, (x, y) => (x > 40 ? [150, 150, 150] : [128, 128, 128]) as [number, number, number]);
+    const delta = signatureDelta(sceneSignature(a), sceneSignature(b));
+    expect(delta).toBeGreaterThan(0);
+    // Well under the identical-frame value, and under the same-scene cutoff
+    // used to skip re-inference.
+    expect(delta).toBeLessThan(0.08);
+  });
+
+  it("missing signatures always compare as changed (no false freeze)", () => {
+    expect(signatureDelta(null, null)).toBe(1);
+    expect(signatureDelta(null, [1, 2])).toBe(1);
   });
 });

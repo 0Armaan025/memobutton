@@ -2,7 +2,7 @@
 // Frames are never persisted; only extracted memories and short evidence blobs are stored.
 
 import { getCameraState, captureFrame } from "./camera";
-import { assessFrame, type FrameQuality } from "./frames";
+import { assessFrame, sceneSignature, signatureDelta, type FrameQuality } from "./frames";
 import { detectObjects } from "./detect";
 import { classifyScene, type DetectedObject, type SceneAnalysis } from "./scene";
 import { deriveRelationships, type Relationship } from "./relationships";
@@ -20,6 +20,7 @@ import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "
 import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
 import { enhanceCanvas } from "./enhance";
 import { releaseCanvas } from "./frameLifecycle";
+import { releaseCanvas as releasePoolCanvas, clearCanvasPool } from "./canvasPool";
 import { analyzeWithFlorence, getFlorenceStatus, preloadFlorence } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
 import { sameFamily } from "./identity";
@@ -61,6 +62,9 @@ let lastAnalyze = 0;
 let previousObjects: DetectedObject[] = [];
 let analyzing = false;
 let cycleCount = 0;
+let tickCount = 0;
+let staticSceneStreak = 0;
+let lastSignature: number[] | null = null;
 let lastRunError: string | null = null;
 export type WarmStatus = "idle" | "loading" | "ready" | "error";
 let warmStatus: WarmStatus = "idle";
@@ -105,7 +109,7 @@ let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
 
 const ANALYZE_INTERVAL = 300; // ms between detections — near-live
-const TICK_INTERVAL = 120;
+const TICK_INTERVAL = 200;
 const CLOUD_INTERVAL = 4000; // ms between Nemotron calls (free tier is rate-limited)
 
 export function getLatestAnalysis(): AnalysisResult | null {
@@ -140,8 +144,26 @@ export function startObservation(cb: (r: AnalysisResult) => void): void {
 export function stopObservation(): void {
   running = false;
   onResult = null;
+  clearCanvasPool();
   if (timer) clearTimeout(timer);
   timer = null;
+}
+
+/** Push state to the UI only when something a user could notice changed.
+ *  React state updates at the tick rate (5-8 Hz) were a measurable jank
+ *  source on phones; this keeps re-renders to real changes. */
+let lastEmitKey = "";
+function emitIfChanged(next: AnalysisResult): void {
+  const q = next.quality;
+  const key = [
+    next.ai, next.busy,
+    Math.round((next.motion?.motion ?? 0) * 20),
+    q ? (q.sharp ? "s" : "b") + Math.round(q.laplacianVariance / 20) : "",
+    next.objects.length,
+  ].join(":");
+  if (key === lastEmitKey) return;
+  lastEmitKey = key;
+  onResult?.(next);
 }
 
 function scheduleNext(delay = TICK_INTERVAL) {
@@ -152,15 +174,24 @@ function scheduleNext(delay = TICK_INTERVAL) {
 async function tick() {
   if (!running) return;
 
+  let sensorTick = false;
   const cam = getCameraState();
   if (cam.status === "active" && !cam.error) {
+    // Sensors (sharpness + motion) are the expensive per-tick work; computing
+    // them every tick costs a full-frame readback at ~5-8 Hz for no benefit.
+    sensorTick = tickCount % 2 === 0 || !latest;
+    tickCount += 1;
     const canvas = captureFrame(320, 180);
     if (canvas) {
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const quality = assessFrame({ data: imageData.data, width: canvas.width, height: canvas.height });
-        const motion = motionTracker.update({ data: imageData.data, width: canvas.width, height: canvas.height });
+        let quality: FrameQuality | null = latest?.quality ?? null;
+        let motion: MotionReading | null = latest?.motion ?? null;
+        if (sensorTick || !quality) {
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          quality = assessFrame({ data: imageData.data, width: canvas.width, height: canvas.height });
+          motion = motionTracker.update({ data: imageData.data, width: canvas.width, height: canvas.height });
+        }
         const engine = getLocalEngine();
 
         latest = {
@@ -188,21 +219,32 @@ async function tick() {
           motion,
           composites: latest?.composites ?? [],
         };
-        onResult?.(latest);
+        emitIfChanged(latest);
 
         const now = Date.now();
         // Adaptive pipeline: never stacks model calls (heavy WASM inference
         // blocks the UI thread), widens the cadence when inference is slow or
         // the frame is slightly soft, and refuses on violent motion.
+        // A motion reading only exists once the sensor pass has run; treat a
+        // missing one as "no motion" rather than skipping analysis.
+        // A static scene (empty room, nobody moving) does not need a fresh
+        // inference: reuse the previous analysis and just refresh its time.
+        const signature = sensorTick ? sceneSignature({ data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height }) : lastSignature;
+        if (sensorTick) lastSignature = signature;
+        const sceneDelta = signatureDelta(lastSignature, signature);
+        // Below this the frame is effectively unchanged (identical room, nothing moving).
+        const staticScene = sceneDelta < 0.004 && latest && latest.timestamp > 0;
+        staticSceneStreak = staticScene ? staticSceneStreak + 1 : 0;
+
+        const motionValue = motion?.motion ?? 0;
         const decision = pipeline.decide({
           sharp: quality.sharp,
           lightBlurVariance: quality.laplacianVariance,
           busy: analyzing,
-          motionHigh: motion.motion >= 0.85,
+          motionHigh: motionValue >= 0.85,
           sinceLastAnalyseMs: now - lastAnalyze,
         });
         latest = { ...latest!, pipeline: { ...pipeline.getState() } };
-        onResult?.(latest);
         if (typeof window !== "undefined") {
           (window as any).__MEMO_DEBUG = {
             decision,
@@ -210,7 +252,7 @@ async function tick() {
             analyzing,
             sharp: quality.sharp,
             variance: quality.laplacianVariance,
-            motion: motion.motion,
+            motion: motionValue,
             engine: getLocalEngine(),
             lastError: lastRunError,
           };
@@ -245,7 +287,12 @@ async function tick() {
               });
           }
         }
-        if (decision.run) {
+        if (staticScene && latest) {
+          // Refresh the result's time so "updated" stays current without
+          // paying for inference on an unchanged view.
+          latest = { ...latest, timestamp: Date.now() };
+          onResult?.(latest);
+        } else if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
           cycleCount += 1;
@@ -264,7 +311,7 @@ async function tick() {
             analyzing = false;
           }
         }
-        releaseCanvas(canvas); // quality thumbnail lived only in RAM
+        releasePoolCanvas(canvas); // quality thumbnail returns to the pool
       }
     }
   }
@@ -381,7 +428,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let description: string | undefined;
 
     const coco = await detectObjects(target);
-    if (cycleCount % 3 === 0) {
+    if (cycleCount % 5 === 0) {
       try {
         const regionObjs = await inspectRegions(target, coco.objects);
         if (regionObjs.length) coco.objects.push(...regionObjs);
@@ -597,7 +644,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
 
     // Region inspection is expensive: run it only every 3rd cycle.
-    if (cycleCount % 3 === 0) {
+    if (cycleCount % 5 === 0) {
       try {
         const regionObjs = await inspectRegions(target, objects);
         if (regionObjs.length) {
@@ -613,7 +660,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     // capped at 0.45 and still face the final plausibility filter.
     // Fusion re-runs the detector on the video thumbnail: only on alternate
     // cycles so every other analysis is a single fast pass.
-    if (target !== canvas && cycleCount % 2 === 0) {
+    if (target !== canvas && cycleCount % 4 === 0) {
       try {
         const videoRaw = await detectObjects(canvas);
         if (videoRaw.objects.length) {

@@ -71,7 +71,7 @@ export interface PipelineController {
 
 export const DEFAULT_PIPELINE_POLICY: PipelinePolicy = {
   minIntervalMs: 180,
-  maxIntervalMs: 2500,
+  maxIntervalMs: 1200,
   targetFrameMs: 70,
   // Matches the sharpness gate in frames.ts: a Laplacian variance below ~40 is
   // genuinely soft. Above it the frame is sharp and must run at full cadence.

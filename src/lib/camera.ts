@@ -1,6 +1,8 @@
 // Camera engine — getUserMedia, front/rear switch, pause/resume, capture.
 // All processing is on-device. Frames never leave the device.
 
+import { acquireCanvas } from "./canvasPool";
+
 export type FacingMode = "front" | "rear";
 
 /** Map our UI names to the values getUserMedia actually accepts. */
@@ -187,11 +189,12 @@ export function captureFrame(maxW = 1280, maxH = 720): HTMLCanvasElement | null 
   const scale = Math.min(1, Math.min(maxW / srcW, maxH / srcH));
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
-  // A fresh canvas per call: async model inference may still be reading the
-  // pixels, and resizing a shared canvas mid-read clears it.
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  // Pooled canvas: reusing one avoids a fresh GPU-backed allocation per frame.
+  // Because the pool can hand out several canvases of the same size, an async
+  // model read is never invalidated by another capture resizing it.
+  const made = acquireCanvas(w, h);
+  if (!made || !made.canvas) return null;
+  const canvas = made.canvas;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   // Mirror front-facing camera for natural preview parity.

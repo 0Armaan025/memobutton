@@ -40,9 +40,11 @@ async function getModel() {
     await tf.ready();
     const cocoSsd = await import("@tensorflow-models/coco-ssd");
     // Low-power phones get the lite model so inference never starves the UI.
+    // Phones/tablets (touch) take the fast lite model; the extra accuracy of
+    // mobilenet_v2 costs roughly 2-3x the inference time on a mid-range phone.
+    const isMobile = (navigator as any).maxTouchPoints > 1 || /Mobi|Android|iPhone/i.test(navigator.userAgent);
     const cores = (navigator as any).hardwareConcurrency ?? 8;
-    const mem = (navigator as any).deviceMemory ?? 8;
-    const preferred = cores <= 4 || mem <= 4 ? "lite_mobilenet_v2" : "mobilenet_v2";
+    const preferred = isMobile || cores <= 4 ? "lite_mobilenet_v2" : "mobilenet_v2";
     try {
       const model = await cocoSsd.load({ base: preferred as any });
       modelName = preferred;
