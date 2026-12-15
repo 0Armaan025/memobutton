@@ -611,13 +611,23 @@ button.chip:hover {
   position: relative;
   display: inline-flex;
   width: 44px;
-  height: 26px;
+  height: 44px;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  width: 44px;
+  height: 26px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--panel-3);
-  cursor: pointer;
   transition:
     background var(--motion-base) var(--ease-standard),
     border-color var(--motion-base) var(--ease-standard);
@@ -625,9 +635,11 @@ button.chip:hover {
 
 .switch::after {
   content: "";
+  position: absolute;
+  left: 3px;
+  top: 13px;
   width: 18px;
   height: 18px;
-  margin-left: 3px;
   border-radius: 999px;
   background: var(--muted);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
@@ -636,7 +648,7 @@ button.chip:hover {
     background var(--motion-base) var(--ease-standard);
 }
 
-.switch:has(input:checked) {
+.switch:has(input:checked)::before {
   border-color: rgba(94, 234, 212, 0.6);
   background: rgba(94, 234, 212, 0.18);
 }
@@ -646,7 +658,7 @@ button.chip:hover {
   background: var(--accent);
 }
 
-.switch:has(input:focus-visible) {
+.switch:has(input:focus-visible)::before {
   box-shadow: var(--focus-ring);
 }
 
@@ -1236,12 +1248,6 @@ textarea:focus-visible {
 
   .metric-grid {
     gap: var(--space-3);
-  }
-}
-
-@media (min-width: 1024px) {
-  .page-header__title {
-    font-size: 2rem;
   }
 }
 

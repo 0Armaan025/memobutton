@@ -115,6 +115,6 @@ MEMOBUTTON runs on-device by default (internet only for one-time model downloads
 8. **Shake handling** — mildly blurry frames are unsharp-enhanced before analysis; severe blur is gated; detections are stabilized across frames.
 
 ### Roadmap (not yet built)
-- **Custom YOLO detector** trained on a MEMOBUTTON dataset (furniture variants, small belongings, wearable-camera viewpoints, varied light/occlusion). This is an offline training project — the web app already exposes the data model (objects, relations, signatures) it would plug into.
+- ~~**Custom YOLO detector**~~ — NOT planned: training it well enough for this use case needs a large, carefully labelled dataset of real rooms/objects from wearable-camera viewpoints, which is impractical here. The pipeline uses free pretrained models only (COCO-SSD, Florence-2, OWL-ViT, Tesseract OCR) plus deterministic reasoning (furniture rules, scene graph, tracker).
 - **SAM-style segmentation** for exact object boundaries (currently bounding boxes + region crops).
 - **PaddleOCR** evaluation against the current Tesseract stack.

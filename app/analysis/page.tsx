@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { startCamera, startCameraAuto, stopCamera, pauseCamera, resumeCamera, attachVideo, onCameraState, type CameraState } from "@/lib/camera";
-import { startObservation, stopObservation, type AnalysisResult } from "@/lib/analysis";
+import { startObservation, stopObservation, type AnalysisResult, getWarmStatus } from "@/lib/analysis";
 import Overlay from "@/components/Overlay";
 import SceneCard from "@/components/SceneCard";
 import SceneGraphCard from "@/components/SceneGraphCard";
@@ -28,6 +28,7 @@ export default function AnalysisPage() {
   const [ocrTextLocal, setOcrTextLocal] = useState<string | undefined>(undefined);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  const [warm, setWarm] = useState(getWarmStatus());
   const lastUiRef = useRef(0);
 
   const pushAnalysis = (result: AnalysisResult) => {
@@ -149,7 +150,7 @@ export default function AnalysisPage() {
         actions={
           <Pill tone={isCloud || isOwl ? "accent" : "neutral"}>
             {isCloud ? <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> : <Brain className="h-3.5 w-3.5" aria-hidden="true" />}
-            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
+            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : warm === "loading" ? "Loading AI model…" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
           </Pill>
         }
       />

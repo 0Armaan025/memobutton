@@ -187,6 +187,8 @@ export function captureFrame(maxW = 1280, maxH = 720): HTMLCanvasElement | null 
   const scale = Math.min(1, Math.min(maxW / srcW, maxH / srcH));
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
+  // A fresh canvas per call: async model inference may still be reading the
+  // pixels, and resizing a shared canvas mid-read clears it.
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;

@@ -5,7 +5,7 @@ import CameraFeed from "@/components/CameraFeed";
 import ConsentGate from "@/components/ConsentGate";
 import CameraIndicator from "@/components/CameraIndicator";
 import { Skeleton as Skel, ConfidenceRing, EmptyState, StatusDot, PageHeader, SectionHeader } from "@/components/ui";
-import { getLatestAnalysis } from "@/lib/analysis";
+import { getLatestAnalysis, getWarmStatus } from "@/lib/analysis";
 import { getModelName } from "@/lib/detect";
 import { getAllObjects, type StoredObject } from "@/lib/memory";
 import { Brain, ShieldCheck, History, Camera, Sparkles, ArrowRight, Search, ScanEye } from "lucide-react";
@@ -30,6 +30,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [now, setNow] = useState<string>("");
+  const [warm, setWarm] = useState(getWarmStatus());
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -119,7 +120,7 @@ export default function Dashboard() {
             <div className="mt-3 flex justify-end">
               <span className="chip">
                 <StatusDot tone={analysis?.ai === "nemotron" ? "accent" : "gray"} />
-                {analysis?.engineLabel ?? `TensorFlow · ${tfModel.replace("_", " ")}`}
+                {analysis?.engineLabel ?? (warm === "loading" ? "Loading AI model…" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
               </span>
             </div>
 

@@ -60,6 +60,35 @@ let onResult: ((r: AnalysisResult) => void) | null = null;
 let lastAnalyze = 0;
 let previousObjects: DetectedObject[] = [];
 let analyzing = false;
+let cycleCount = 0;
+let lastRunError: string | null = null;
+export type WarmStatus = "idle" | "loading" | "ready" | "error";
+let warmStatus: WarmStatus = "idle";
+let warmPromise: Promise<void> | null = null;
+
+/** Current state of the detector warmup ("Loading model…" in the UI). */
+export function getWarmStatus(): WarmStatus { return warmStatus; }
+
+/** Download/initialise the detector as early as possible so the first live
+ *  analysis is fast. Safe to call repeatedly; a failed warmup is retried by
+ *  the analysis loop itself and never blocks the camera. */
+export function warmUpDetector(): Promise<void> {
+  if (warmPromise) return warmPromise;
+  warmStatus = "loading";
+  warmPromise = (async () => {
+    const warm = captureFrame(320, 180);
+    if (!warm) { warmStatus = "ready"; return; } // no camera yet — no-op warmup
+    try {
+      await detectObjects(warm);
+      warmStatus = "ready";
+    } catch {
+      warmStatus = "error";
+    } finally {
+      releaseCanvas(warm);
+    }
+  })();
+  return warmPromise;
+}
 const pipeline = createPipelineController();
 const tracker = createTracker();
 const ensembleCache = new Map<string, { objects: DetectedObject[]; at: number; description?: string }>();
@@ -75,12 +104,18 @@ let lastOcrText: string | undefined;
 let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
 
-const ANALYZE_INTERVAL = 900; // ms between detections
+const ANALYZE_INTERVAL = 300; // ms between detections — near-live
 const TICK_INTERVAL = 120;
 const CLOUD_INTERVAL = 4000; // ms between Nemotron calls (free tier is rate-limited)
 
 export function getLatestAnalysis(): AnalysisResult | null {
   return latest;
+}
+
+// Warm the default detector as soon as the app opens, so by the time the user
+// enables the camera and accepts consent the model is already initialising.
+if (typeof window !== "undefined") {
+  void warmUpDetector();
 }
 
 export function startObservation(cb: (r: AnalysisResult) => void): void {
@@ -93,6 +128,12 @@ export function startObservation(cb: (r: AnalysisResult) => void): void {
   if (eng === "florence" || eng === "ensemble") preloadFlorence();
   if (running) return;
   running = true;
+  // Warm the detector up front: the first real analysis should not pay the
+  // model download/init cost (seconds) while the user watches a frozen feed.
+  if (getLocalEngine() === "coco") {
+    const warm = captureFrame(320, 180);
+    if (warm) void detectObjects(warm).catch(() => {});
+  }
   scheduleNext();
 }
 
@@ -135,7 +176,7 @@ async function tick() {
           quality,
           status: quality.sharp ? "ok" : "blurry",
           ai: latest?.ai ?? (engine === "coco" ? "local" : engine),
-          engineLabel: latest?.engineLabel ?? "Loading…",
+          engineLabel: latest?.engineLabel ?? (warmStatus === "ready" ? "Ready · analysing" : warmStatus === "error" ? "Model warming failed · retrying" : "Loading AI model…"),
           busy: analyzing,
           frameW: latest?.frameW ?? canvas.width,
           frameH: latest?.frameH ?? canvas.height,
@@ -162,14 +203,25 @@ async function tick() {
         });
         latest = { ...latest!, pipeline: { ...pipeline.getState() } };
         onResult?.(latest);
-        void 0;
+        if (typeof window !== "undefined") {
+          (window as any).__MEMO_DEBUG = {
+            decision,
+            state: pipeline.getState(),
+            analyzing,
+            sharp: quality.sharp,
+            variance: quality.laplacianVariance,
+            motion: motion.motion,
+            engine: getLocalEngine(),
+            lastError: lastRunError,
+          };
+        }
         // Mildly blurry frames are enhanced (unsharp mask) and analysed;
         // only severe blur is skipped.
         const usableFrame = quality.sharp || quality.laplacianVariance >= 12;
         // Automatic OCR scan: between detection cycles only (never while a
         // model is analysing), and only once the OCR worker is ready. The
         // first cycle just preloads the engine in its own worker thread.
-        if (quality.sharp && getOcrEnabled() && !ocrRunning && !analyzing && now - lastOcrRun >= 8000) {
+        if (quality.sharp && getOcrEnabled() && !ocrRunning && !analyzing && now - lastOcrRun >= 12000) {
           lastOcrRun = now;
           const ocrStatus = getOcrStatus();
           if (ocrStatus === "idle") {
@@ -196,6 +248,7 @@ async function tick() {
         if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
+          cycleCount += 1;
           const startedAt = Date.now();
           try {
             const result = await runAnalysis(canvas, quality, latest!);
@@ -278,35 +331,41 @@ async function inspectRegions(canvas: HTMLCanvasElement, objects: DetectedObject
   const furniture = objects
     .filter((o) => o.area > 0 && /cupboard|cabinet|shelf|bookshelf|wardrobe|almirah|table|desk|bed|couch|sofa|refrigerator|drawer/i.test(o.label))
     .sort((a, b) => b.area - a.area)
-    .slice(0, 3);
+    .slice(0, 2);
   const found: DetectedObject[] = [];
-  for (const f of furniture) {
+  const scanned = await Promise.all(furniture.map((f) => scanRegion(canvas, f)));
+  for (const items of scanned) found.push(...items);
+  return found;
+}
+
+/** Single region crop + rescan (runs in parallel with sibling regions). */
+async function scanRegion(canvas: HTMLCanvasElement, f: DetectedObject): Promise<DetectedObject[]> {
+  const out: DetectedObject[] = [];
+  try {
     const padX = f.box[2] * 0.08, padY = f.box[3] * 0.08;
     const x0 = Math.max(0, Math.floor(f.box[0] - padX));
     const y0 = Math.max(0, Math.floor(f.box[1] - padY));
     const x1 = Math.min(canvas.width, Math.ceil(f.box[0] + f.box[2] + padX));
     const y1 = Math.min(canvas.height, Math.ceil(f.box[1] + f.box[3] + padY));
     const w = x1 - x0, h = y1 - y0;
-    if (w < 40 || h < 40) continue;
+    if (w < 40 || h < 40) return out;
     const scale = Math.min(2, 768 / Math.max(w, h));
     const crop = document.createElement("canvas");
     crop.width = Math.max(1, Math.round(w * scale));
     crop.height = Math.max(1, Math.round(h * scale));
     const cctx = crop.getContext("2d");
-    if (!cctx) continue;
+    if (!cctx) return out;
     cctx.drawImage(canvas, x0, y0, w, h, 0, 0, crop.width, crop.height);
     try {
       const res = await detectObjects(crop, { minConfidence: 0.3 });
       for (const d of res.objects) {
-        const bx = x0 + d.box[0] / scale, by = y0 + d.box[1] / scale;
         const bw = d.box[2] / scale, bh = d.box[3] / scale;
-        found.push({ ...d, box: [bx, by, bw, bh], area: bw * bh });
+        out.push({ ...d, box: [x0 + d.box[0] / scale, y0 + d.box[1] / scale, bw, bh], area: bw * bh });
       }
     } catch { /* region scan is best-effort */ }
     releaseCanvas(crop);
-    await yieldToUi();
-  }
-  return found;
+  } catch { /* never let a crop failure break the loop */ }
+  return out;
 }
 
 async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, previous: AnalysisResult): Promise<AnalysisResult | null> {
@@ -322,10 +381,12 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     let description: string | undefined;
 
     const coco = await detectObjects(target);
-    try {
-      const regionObjs = await inspectRegions(target, coco.objects);
-      if (regionObjs.length) coco.objects.push(...regionObjs);
-    } catch { /* best-effort */ }
+    if (cycleCount % 3 === 0) {
+      try {
+        const regionObjs = await inspectRegions(target, coco.objects);
+        if (regionObjs.length) coco.objects.push(...regionObjs);
+      } catch { /* best-effort */ }
+    }
     if (coco.objects.length) byEngine.set("COCO-SSD", coco.objects);
     await yieldToUi();
 
@@ -464,7 +525,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
   // local fallback (COCO-SSD — free, on-device)
   try {
-    const big = captureFrame(1280, 720);
+    const big = getLocalEngine() === "coco" ? captureFrame(640, 360) : captureFrame(1280, 720);
     const target = big ?? canvas;
     if (enhanced) enhanceCanvas(target);
     let objects: DetectedObject[] = [];
@@ -535,20 +596,24 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       error = coco.error;
     }
 
-    // Hierarchical region inspection (crop furniture regions, rescan).
-    try {
-      const regionObjs = await inspectRegions(target, objects);
-      if (regionObjs.length) {
-        objects = [...objects, ...regionObjs];
-        engineLabel = `${engineLabel} · region scan`;
-      }
-    } catch { /* best-effort */ }
+    // Region inspection is expensive: run it only every 3rd cycle.
+    if (cycleCount % 3 === 0) {
+      try {
+        const regionObjs = await inspectRegions(target, objects);
+        if (regionObjs.length) {
+          objects = [...objects, ...regionObjs];
+          engineLabel = `${engineLabel} · region scan`;
+        }
+      } catch { /* best-effort */ }
+    }
 
     // VIDEO + IMAGE fusion: detector on the live thumbnail AND the full image.
     // Same model twice is not independent evidence, so no agreement boost:
     // matched pairs keep the full-frame box/score; thumbnail-only hits enter
     // capped at 0.45 and still face the final plausibility filter.
-    if (target !== canvas) {
+    // Fusion re-runs the detector on the video thumbnail: only on alternate
+    // cycles so every other analysis is a single fast pass.
+    if (target !== canvas && cycleCount % 2 === 0) {
       try {
         const videoRaw = await detectObjects(canvas);
         if (videoRaw.objects.length) {
@@ -567,7 +632,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     }
 
     if (status === "error" && !objects.length) {
-      return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] };
+      return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] } as AnalysisResult;
     }
     // stabilize across frames — kills jitter without a heavy tracker
     const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
@@ -612,6 +677,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     return result;
   } catch (err: any) {
-    return { ...previous, quality, status: "error", error: err?.message ?? String(err), ai: "local", busy: false, engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] };
+    lastRunError = err?.message ? String(err.message) : String(err);
+    return { ...previous, quality, status: "error", error: lastRunError, ai: "local", busy: false, engineLabel: "TensorFlow COCO-SSD", motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] } as AnalysisResult;
   }
 }

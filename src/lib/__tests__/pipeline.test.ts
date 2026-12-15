@@ -103,17 +103,20 @@ describe("hard refusals", () => {
 describe("light blur", () => {
   it("runs but on the longer interval", () => {
     const c = createPipelineController();
-    expect(c.intervalFor(POLICY.lightBlurVariance)).toBe(POLICY.minIntervalMs * POLICY.lightBlurScale);
-    expect(c.intervalFor(POLICY.lightBlurVariance - 1)).toBe(POLICY.minIntervalMs);
+    // At/above the variance threshold a frame is light blur (still analysed,
+    // just on a wider gap); below it the frame is gated as blurry.
+    const atThreshold = POLICY.lightBlurVariance;
+    expect(c.intervalFor(atThreshold)).toBe(POLICY.minIntervalMs * POLICY.lightBlurScale);
+    expect(c.intervalFor(atThreshold - 1)).toBe(POLICY.minIntervalMs);
 
     const gated = c.decide(
-      decideInput({ sharp: false, lightBlurVariance: 30, sinceLastAnalyseMs: POLICY.minIntervalMs })
+      decideInput({ sharp: false, lightBlurVariance: atThreshold, sinceLastAnalyseMs: POLICY.minIntervalMs })
     );
     expect(gated.run).toBe(false);
     expect(gated.reason).toBe("light-blur");
 
-    const long = c.intervalFor(30);
-    const run = c.decide(decideInput({ sharp: false, lightBlurVariance: 30, sinceLastAnalyseMs: long }));
+    const long = c.intervalFor(atThreshold);
+    const run = c.decide(decideInput({ sharp: false, lightBlurVariance: atThreshold, sinceLastAnalyseMs: long }));
     expect(run.run).toBe(true);
     expect(run.reason).toBe("light-blur");
   });
@@ -123,8 +126,11 @@ describe("adaptive interval", () => {
   it("stretches monotonically toward max under sustained slow cost", () => {
     const c = createPipelineController();
     const seen: number[] = [];
-    for (let i = 0; i < 12; i++) {
-      c.record(80); // 2x target every time
+    // Far above target so the EMA saturates well past it (target is a policy
+    // constant, not a hard-coded number).
+    const slow = POLICY.targetFrameMs * 4;
+    for (let i = 0; i < 40; i++) {
+      c.record(slow);
       seen.push(c.getState().intervalMs);
     }
     for (let i = 1; i < seen.length; i++) {
@@ -137,7 +143,7 @@ describe("adaptive interval", () => {
 
   it("relaxes back to min once the cost drops", () => {
     const c = createPipelineController();
-    for (let i = 0; i < 3; i++) c.record(120);
+    for (let i = 0; i < 3; i++) c.record(POLICY.targetFrameMs * 3);
     expect(c.getState().intervalMs).toBeGreaterThan(POLICY.minIntervalMs);
     for (let i = 0; i < 30; i++) c.record(4);
     expect(c.getState().intervalMs).toBe(POLICY.minIntervalMs);
@@ -146,13 +152,14 @@ describe("adaptive interval", () => {
 
   it("caps the interval at maxIntervalMs regardless of how slow", () => {
     const c = createPipelineController();
-    for (let i = 0; i < 50; i++) c.record(100000);
+    // Slow but plausible per-frame cost (below the cold-start noise ceiling).
+    for (let i = 0; i < 50; i++) c.record(POLICY.maxSampleMs - 1);
     expect(c.getState().intervalMs).toBe(POLICY.maxIntervalMs);
   });
 
   it("ignores impossible samples (NaN, negative, Infinity)", () => {
     const c = createPipelineController();
-    c.record(60); // 1.5x target: stretches
+    c.record(POLICY.targetFrameMs * 3); // well above target: stretches
     const before = c.getState();
     expect(before.intervalMs).toBeGreaterThan(POLICY.minIntervalMs);
     c.record(Number.NaN);
@@ -165,7 +172,7 @@ describe("adaptive interval", () => {
 
   it("treats a free (0ms) sample as a fast cost and relaxes back", () => {
     const c = createPipelineController();
-    for (let i = 0; i < 3; i++) c.record(120);
+    for (let i = 0; i < 3; i++) c.record(POLICY.targetFrameMs * 3);
     expect(c.getState().intervalMs).toBeGreaterThan(POLICY.minIntervalMs);
     for (let i = 0; i < 40; i++) c.record(0);
     expect(c.getState().intervalMs).toBe(POLICY.minIntervalMs);
@@ -231,5 +238,24 @@ describe("pure helpers", () => {
       down = next;
     }
     expect(down).toBe(600);
+  });
+});
+describe("cold-start noise", () => {
+  it("does not let a one-off model-load sample pin the interval at max", () => {
+    const c = createPipelineController();
+    const coldStart = POLICY.maxSampleMs * 10;
+    c.record(coldStart); // first run downloads/initialises the model
+    expect(c.getState().intervalMs).toBe(POLICY.minIntervalMs);
+    expect(c.getState().emaFrameMs).toBe(0);
+    // a real (still slow) per-frame cost still stretches
+    c.record(POLICY.maxSampleMs - 1);
+    expect(c.getState().emaFrameMs).toBeGreaterThan(0);
+  });
+
+  it("ignores negative, NaN and infinite samples", () => {
+    const c = createPipelineController();
+    c.record(-5); c.record(Number.NaN); c.record(Number.POSITIVE_INFINITY);
+    expect(c.getState().emaFrameMs).toBe(0);
+    expect(c.getState().intervalMs).toBe(POLICY.minIntervalMs);
   });
 });

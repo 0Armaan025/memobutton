@@ -20,6 +20,8 @@ export interface PipelinePolicy {
   lightBlurVariance: number;
   /** Multiplier applied to the current interval while a frame is light-blurred. */
   lightBlurScale: number;
+  /** Cost samples above this are cold-start noise, not per-frame cost. */
+  maxSampleMs: number;
 }
 
 export interface PipelineState {
@@ -68,15 +70,19 @@ export interface PipelineController {
 }
 
 export const DEFAULT_PIPELINE_POLICY: PipelinePolicy = {
-  minIntervalMs: 600,
-  maxIntervalMs: 6000,
-  targetFrameMs: 40,
-  lightBlurVariance: 12,
+  minIntervalMs: 180,
+  maxIntervalMs: 2500,
+  targetFrameMs: 70,
+  // Matches the sharpness gate in frames.ts: a Laplacian variance below ~40 is
+  // genuinely soft. Above it the frame is sharp and must run at full cadence.
+  lightBlurVariance: 40,
   lightBlurScale: 1.6,
+  /** Samples above this are model/cold-start noise, not per-frame cost. */
+  maxSampleMs: 3000,
 };
 
 /** Weight of the newest sample in the frame-cost EMA (0..1). */
-const EMA_ALPHA = 0.2;
+const EMA_ALPHA = 0.35;
 /** Interval is scaled by this while costs stay under target (relax toward min). */
 const RELAX_FACTOR = 0.85;
 
@@ -132,7 +138,8 @@ function normalisePolicy(overrides?: Partial<PipelinePolicy>): PipelinePolicy {
   const targetFrameMs = Number.isFinite(p.targetFrameMs) && p.targetFrameMs > 0 ? p.targetFrameMs : DEFAULT_PIPELINE_POLICY.targetFrameMs;
   const lightBlurVariance = Number.isFinite(p.lightBlurVariance) ? p.lightBlurVariance : DEFAULT_PIPELINE_POLICY.lightBlurVariance;
   const lightBlurScale = Number.isFinite(p.lightBlurScale) && p.lightBlurScale > 0 ? p.lightBlurScale : 1;
-  return { minIntervalMs, maxIntervalMs, targetFrameMs, lightBlurVariance, lightBlurScale };
+  const maxSampleMs = Number.isFinite(p.maxSampleMs) && p.maxSampleMs > 0 ? p.maxSampleMs : DEFAULT_PIPELINE_POLICY.maxSampleMs;
+  return { minIntervalMs, maxIntervalMs, targetFrameMs, lightBlurVariance, lightBlurScale, maxSampleMs };
 }
 
 function freshState(policy: PipelinePolicy): PipelineState {
@@ -164,6 +171,10 @@ export function createPipelineController(overrides?: Partial<PipelinePolicy>): P
       // A duration cannot be negative or non-finite; a bogus sample must not
       // perturb the schedule (a lost timer or a discarded frame is not data).
       if (!Number.isFinite(ms) || ms < 0) return;
+      // A sample far above any plausible per-frame cost is the one-off model
+      // load, not steady-state inference — including it would pin the interval
+      // to max for a minute and make the app feel dead.
+      if (ms > policy.maxSampleMs) return;
       state.emaFrameMs = ema(state.emaFrameMs, ms, EMA_ALPHA);
       state.intervalMs = stretchInterval(
         state.intervalMs,

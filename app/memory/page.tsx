@@ -86,7 +86,7 @@ function ObjectDetail({ objectId, onBack, onClose, onDeleted }: { objectId: stri
         <header className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="eyebrow mb-1.5">Object detail</p>
-            <h1 id="memory-detail-title" className="truncate text-[var(--type-28)] font-black tracking-[-0.03em]">{obj.name}</h1>
+            <h2 id="memory-detail-title" className="truncate text-[var(--type-22)] font-black tracking-[-0.025em]">{obj.name}</h2>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <Pill tone={obj.status === "VERIFIED" ? "good" : obj.status === "NEEDS VERIFICATION" ? "warn" : "neutral"}>
                 {obj.status === "VERIFIED" ? <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" /> : <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -257,7 +257,7 @@ function MemoryContent() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Where is my blue bottle?"
-            className="min-w-0 flex-1 bg-transparent text-[var(--type-15)] text-[var(--text)] outline-none placeholder:text-[var(--muted-2)]"
+            className="min-h-11 min-w-0 flex-1 bg-transparent text-[var(--type-15)] text-[var(--text)] outline-none placeholder:text-[var(--muted-2)]"
             autoComplete="off"
           />
           {query && (
