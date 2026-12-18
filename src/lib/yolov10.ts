@@ -28,10 +28,6 @@ export function getYoloError(): string | null { return error; }
 export function getYoloDeepStatus(): YoloStatus { return deepStatus; }
 export function getYoloDeepError(): string | null { return deepError; }
 
-if (typeof window !== "undefined") {
-  (window as any).__YOLO_ERROR = () => error;
-}
-
 export const YOLO_INPUT_SIZE = 640;
 const CONF_THRESHOLD = 0.2;
 const IOU_THRESHOLD = 0.5;

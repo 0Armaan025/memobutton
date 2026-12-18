@@ -109,6 +109,7 @@ let lastOcrRun = 0;
 let deepPassRunning = false;
 let lastDeepPassAt = 0;
 let deepPreloadQueued = false;
+let deepPassCount = 0;
 let lastOcrText: string | undefined;
 let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
@@ -202,10 +203,16 @@ async function tick() {
         }
         const engine = getLocalEngine();
         // The deep tier is only used on settled frames, so its download never
-        // competes with a live cycle. Fetch it once the fast model is up.
+        // competes with a live cycle. Fetch it once the fast model is up —
+        // but only on hardware where a second pass is affordable. On a slow
+        // WASM-only device the deep pass would take seconds and block the
+        // worker, so we skip it entirely rather than degrade the live feed.
         if (!deepPreloadQueued && engine === "yolo" && getYoloStatus() === "ready") {
           deepPreloadQueued = true;
-          setTimeout(() => { preloadYoloDeep(); }, 3000);
+          const fastEnough = pipeline.getState().emaFrameMs < 250;
+          if (fastEnough) {
+            setTimeout(() => { preloadYoloDeep(); }, 3000);
+          }
         }
 
         latest = {
@@ -259,6 +266,14 @@ async function tick() {
         if (motionSuspended) {
           lastSignature = null; // force re-check on next sensor tick
         }
+        // Deep refinement is only a win when the deep model is loaded AND the
+        // live tier is fast enough to spare the worker for seconds.
+        const deepRefineUsable =
+          engine === "yolo" && getYoloDeepStatus() === "ready" && pipeline.getState().emaFrameMs < 250;
+        // A static scene with NOTHING detected yet is not "settled" — it is
+        // still looking. Keep running live inference in that case, otherwise a
+        // slow device would freeze on an empty room forever.
+        const settledWithObjects = !!latest && latest.objects.length > 0;
 
         const motionValue = motion?.motion ?? 0;
         const decision = pipeline.decide({
@@ -282,6 +297,9 @@ async function tick() {
             yoloError: getYoloError(),
             yoloDeepStatus: getYoloDeepStatus(),
             yoloDeepError: getYoloDeepError(),
+            deepPassCount,
+            deepPassRunning,
+            emaFrameMs: pipeline.getState().emaFrameMs,
             lastError: lastRunError,
           };
         }
@@ -315,7 +333,7 @@ async function tick() {
               });
           }
         }
-        if ((staticScene || motionSuspended) && latest) {
+        if ((staticScene || motionSuspended) && latest && settledWithObjects) {
           // Refresh the result's time so "updated" stays current without
           // paying for inference on an unchanged view.
           latest = { ...latest, timestamp: Date.now() };
@@ -323,7 +341,7 @@ async function tick() {
           // Settled view = the moment to refine with the deep tier. This is
           // the frame a memory gets built from, so accuracy matters more here
           // than latency. Runs in the background; the feed is unaffected.
-          void maybeRunDeepPass(latest);
+          if (deepRefineUsable) void maybeRunDeepPass(latest);
         } else if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
@@ -363,11 +381,13 @@ async function tick() {
 async function maybeRunDeepPass(previous: AnalysisResult): Promise<void> {
   if (deepPassRunning || analyzing) return;
   if (getLocalEngine() !== "yolo" || getYoloDeepStatus() !== "ready") return;
+
   const now = Date.now();
   if (now - lastDeepPassAt < 9000) return; // one refinement per settle event
 
   deepPassRunning = true;
   lastDeepPassAt = now;
+  deepPassCount += 1;
   let frame: HTMLCanvasElement | null = null;
   try {
     frame = captureFrame(640, 360);

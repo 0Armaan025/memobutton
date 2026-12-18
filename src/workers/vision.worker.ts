@@ -1,9 +1,12 @@
 /// <reference lib="webworker" />
-// Vision worker: ALL heavy ONNX inference (OWL-ViT, Florence-2) runs here,
-// never on the UI thread. The main thread only transfers pixels in/out.
-import { pipeline, AutoProcessor, Florence2ForConditionalGeneration, RawImage } from "@huggingface/transformers";
+// Vision worker: ALL heavy ONNX inference (YOLOv10 nano/small, OWL-ViT,
+// Florence-2) runs here, never on the UI thread. The main thread only
+// transfers pixels in/out.
+//
+// transformers.js is loaded LAZILY (dynamic import) so this worker boots
+// instantly for the YOLO tiers — the VLM path only pays for that ~1MB bundle
+// when the user actually selects Florence/OWL.
 import { loadYolo, getYoloStatus, getYoloError, detectYolo, loadYoloDeep, getYoloDeepStatus, getYoloDeepError, detectYoloDeep } from "../lib/yolov10";
-export { preloadYolo } from "../lib/yolov10";
 
 type Detected = { label: string; confidence: number; box: [number, number, number, number]; area: number };
 
@@ -11,6 +14,10 @@ let owlDetector: any = null;
 let florenceProcessor: any = null;
 let florenceModel: any = null;
 
+/** Lazy loader for the transformers.js bundle (VLM engines only). */
+async function loadTransformers(): Promise<any> {
+  return import("@huggingface/transformers");
+}
 
 function post(msg: any) { (self as any).postMessage(msg); }
 function progress(engine: string, p: any) {
@@ -58,8 +65,11 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
   const m: any = e.data;
   const id = m?.id;
   try {
-    if (m.type === "init-owl") {
+    if (m.type === "ping") {
+      post({ id, type: "pong" });
+    } else if (m.type === "init-owl") {
       if (!owlDetector) {
+        const { pipeline } = await loadTransformers();
         // bnb4 dequant Cast nodes are unsupported on WASM — prefer WebGPU
         // (bnb4), then fall back to int8/WASM.
         let lastErr: any = null;
@@ -81,6 +91,7 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
       post({ id, type: "owl-ready" });
     } else if (m.type === "detect-owl") {
       if (!owlDetector) throw new Error("OWL-ViT not loaded in worker");
+      const { RawImage } = await loadTransformers();
       const image = new RawImage(new Uint8ClampedArray(m.pixels), m.width, m.height, 4);
       const raw = await owlDetector(image, m.labels);
       post({ id, type: "owl-result", objects: normalizeOwl(raw ?? [], m.minScore ?? 0.08) });
@@ -114,6 +125,7 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
       })) });
     } else if (m.type === "init-florence") {
       if (!florenceModel) {
+        const { AutoProcessor, Florence2ForConditionalGeneration } = await loadTransformers();
         const MODEL = "onnx-community/Florence-2-base-ft";
         florenceProcessor = await AutoProcessor.from_pretrained(MODEL, { progress_callback: (p: any) => progress("florence", p) });
         florenceModel = await Florence2ForConditionalGeneration.from_pretrained(MODEL, {
@@ -123,6 +135,7 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
       post({ id, type: "florence-ready" });
     } else if (m.type === "analyze-florence") {
       if (!florenceModel || !florenceProcessor) throw new Error("Florence-2 not loaded in worker");
+      const { RawImage } = await loadTransformers();
       const image = new RawImage(new Uint8ClampedArray(m.pixels), m.width, m.height, 4);
       const od = await runFlorenceTask("<OD>", image, 160);
       const objects = mapFlorence(od?.["<OD>"], m.width, m.height);

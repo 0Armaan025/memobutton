@@ -11,7 +11,7 @@ AI-powered wearable visual memory assistant. Mobile-first PWA, local-first, priv
 6. **OCR** — Tesseract.js in a Web Worker
 
 **Key speed/accuracy improvements:**
-- Two-tier detection: nano keeps the feed live, small refines the frame a memory is built from
+- Two-tier detection: nano keeps the feed live, small refines the frame a memory is built from (the deep tier only loads when the live tier is fast enough to spare the worker; on a slow WASM-only device it stays off rather than stalling the feed)
 - Motion-gated inference: zero CPU on static scenes, re-run only on movement
 - Multi-frame confirmation: objects must appear in 3+ consecutive frames
 - Color/size/location matching for persistent object identity
