@@ -7,8 +7,9 @@ AI-powered wearable visual memory assistant. Mobile-first PWA, local-first, priv
 2. **YOLOv10-small** (refinement tier) — mAP 46.5, ~7.6MB, runs once on a settled frame to catch small/ambiguous objects the fast tier misses
 3. **TensorFlow COCO-SSD** — on-device fallback, always available
 4. **Florence-2** (opt-in) — Microsoft VLM, 103MB, dense detection + captions
-5. **Nemotron VL 120B** (opt-in cloud) — NVIDIA free API
-6. **OCR** — Tesseract.js in a Web Worker
+5. **Florence-2** (opt-in, ~200MB) — writes a real natural-language scene description ("A brown dog is looking at the camera..."). Works as a background caption layer with ANY engine, not just when selected.
+6. **Nemotron VL 120B** (opt-in cloud) — NVIDIA free API
+7. **OCR** — Tesseract.js in a Web Worker
 
 **Key speed/accuracy improvements:**
 - Two-tier detection: nano keeps the feed live, small refines the frame a memory is built from (the deep tier only loads when the live tier is fast enough to spare the worker; on a slow WASM-only device it stays off rather than stalling the feed)

@@ -19,6 +19,25 @@ async function loadTransformers(): Promise<any> {
   return import("@huggingface/transformers");
 }
 
+/**
+ * `navigator.gpu` can exist while `requestAdapter()` still fails (headless,
+ * blocklisted drivers, software rendering). ORT/transformers.js then pick the
+ * webgpu backend and die. Probe it once and hide the API when unusable so the
+ * WASM path is chosen deterministically.
+ */
+async function ensureUsableGpu(): Promise<boolean> {
+  const gpu = (self as any).navigator?.gpu;
+  if (!gpu) return false;
+  try {
+    const adapter = await gpu.requestAdapter();
+    if (adapter) return true;
+  } catch { /* fall through */ }
+  try {
+    Object.defineProperty((self as any).navigator, "gpu", { value: undefined, configurable: true });
+  } catch { /* best effort */ }
+  return false;
+}
+
 function post(msg: any) { (self as any).postMessage(msg); }
 function progress(engine: string, p: any) {
   post({ type: "progress", engine, data: { file: p?.file ?? "", status: p?.status ?? "init", loaded: p?.loaded ?? 0, total: p?.total ?? 0, progress: p?.progress } });
@@ -41,10 +60,14 @@ function normalizeOwl(raw: any[], minScore: number): Detected[] {
     .slice(0, 30);
 }
 
-async function runFlorenceTask(task: string, image: any, maxTokens: number) {
+async function runFlorenceTaskText(task: string, image: any, maxTokens: number, numBeams = 1): Promise<string> {
   const inputs = await florenceProcessor(image, task);
-  const output = await florenceModel.generate({ ...inputs, max_new_tokens: maxTokens, do_sample: false, num_beams: 1 });
-  const text = florenceProcessor.batch_decode(output, { skip_special_tokens: true })[0] ?? "";
+  const output = await florenceModel.generate({ ...inputs, max_new_tokens: maxTokens, do_sample: false, num_beams: numBeams });
+  return florenceProcessor.batch_decode(output, { skip_special_tokens: true })[0] ?? "";
+}
+
+async function runFlorenceTask(task: string, image: any, maxTokens: number) {
+  const text = await runFlorenceTaskText(task, image, maxTokens);
   return florenceProcessor.post_process_generation(text, task, [image.height, image.width]);
 }
 
@@ -70,15 +93,18 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
     } else if (m.type === "init-owl") {
       if (!owlDetector) {
         const { pipeline } = await loadTransformers();
-        // bnb4 dequant Cast nodes are unsupported on WASM — prefer WebGPU
-        // (bnb4), then fall back to int8/WASM.
+        const gpuOk = await ensureUsableGpu();
+        // WebGPU can take bnb4. On WASM, bnb4/q4 both need Cast nodes for
+        // dequantization which the WASM backend does not implement — uint8 is
+        // the quantized variant that actually exists AND runs there.
         let lastErr: any = null;
         const attempts: Array<{ dtype: string; device: string }> = [];
-        if ((self as any).navigator?.gpu) attempts.push({ dtype: "bnb4", device: "webgpu" });
-        attempts.push({ dtype: "int8", device: "wasm" });
+        if (gpuOk) attempts.push({ dtype: "bnb4", device: "webgpu" });
+        attempts.push({ dtype: "uint8", device: "wasm" });
+        attempts.push({ dtype: "fp16", device: "wasm" });
         for (const attempt of attempts) {
           try {
-            owlDetector = await pipeline("zero-shot-object-detection", "Xenova/owlvit-base-patch32", {
+            owlDetector = await pipeline("zero-shot-object-detection", m.model ?? "Xenova/owlvit-base-patch32", {
               dtype: attempt.dtype as any, device: attempt.device as any,
               progress_callback: (p: any) => progress("owl", p),
             });
@@ -86,7 +112,7 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
             break;
           } catch (err: any) { lastErr = err; }
         }
-        if (!owlDetector) throw lastErr ?? new Error("OWL-ViT failed to load (int8/q4)");
+        if (!owlDetector) throw lastErr ?? new Error("OWL-ViT failed to load");
       }
       post({ id, type: "owl-ready" });
     } else if (m.type === "detect-owl") {
@@ -137,14 +163,29 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
       if (!florenceModel || !florenceProcessor) throw new Error("Florence-2 not loaded in worker");
       const { RawImage } = await loadTransformers();
       const image = new RawImage(new Uint8ClampedArray(m.pixels), m.width, m.height, 4);
-      const od = await runFlorenceTask("<OD>", image, 160);
-      const objects = mapFlorence(od?.["<OD>"], m.width, m.height);
+      // <OD> emits one "<loc_x><loc_y><loc_w><loc_h><label>" quadruple per
+      // object, so it needs far more tokens than a caption: 160 truncates the
+      // list and post-processing then yields nothing.
+      const wantOd = m.od !== false;
+      let objects: Detected[] = [];
+      let rawOd = "";
+      if (wantOd) {
+        const odTask = m.task ?? "<OD>";
+        // Florence-2's official recipe uses beam search for the region tasks;
+        // greedy decoding collapses and yields no boxes.
+        const rawText = await runFlorenceTaskText(odTask, image, 1024, 3);
+        const parsed = florenceProcessor.post_process_generation(
+          rawText, odTask, [image.height, image.width]
+        );
+        objects = mapFlorence(parsed?.[odTask], m.width, m.height);
+        rawOd = String(rawText ?? "").slice(0, 300);
+      }
       let description = "";
       if (m.caption) {
-        const cap = await runFlorenceTask("<MORE_DETAILED_CAPTION>", image, 192);
-        description = String(cap?.["<MORE_DETAILED_CAPTION>"] ?? "").trim();
+        const cap = await runFlorenceTaskText("<MORE_DETAILED_CAPTION>", image, 256);
+        description = String(cap ?? "").trim();
       }
-      post({ id, type: "florence-result", objects, description });
+      post({ id, type: "florence-result", objects, description, rawOd });
     }
   } catch (err: any) {
     post({ id, type: "error", error: err?.message ?? String(err) });

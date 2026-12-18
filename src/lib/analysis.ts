@@ -112,6 +112,12 @@ let deepPreloadQueued = false;
 let deepPassCount = 0;
 let lastOcrText: string | undefined;
 let lastOcrWords = 0;
+// Florence-2 captions run as a background layer for EVERY engine: the live
+// loop stays on the fast detector, and a settled frame gets a real
+// natural-language description (~25s on WASM, seconds on WebGPU).
+let lastDescription: string | undefined;
+let descriptionInFlight = false;
+let lastDescriptionRun = 0;
 const motionTracker = createMotionTracker();
 
 const ANALYZE_INTERVAL = 300; // ms between detections — near-live
@@ -299,6 +305,8 @@ async function tick() {
             yoloStatus: getYoloStatus(),
             yoloError: getYoloError(),
             yoloDeepStatus: getYoloDeepStatus(),
+            florenceStatus: getFlorenceStatus(),
+            description: lastDescription ? lastDescription.slice(0, 120) : null,
             yoloDeepError: getYoloDeepError(),
             deepPassCount,
             deepPassRunning,
@@ -345,6 +353,9 @@ async function tick() {
           // the frame a memory gets built from, so accuracy matters more here
           // than latency. Runs in the background; the feed is unaffected.
           if (deepRefineUsable) void maybeRunDeepPass(latest);
+          // Florence-2 caption: independent of the detector, so it runs for
+          // every engine that has the model loaded.
+          void maybeDescribeScene(latest);
         } else if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
@@ -370,6 +381,38 @@ async function tick() {
   }
 
   scheduleNext();
+}
+
+/**
+ * Florence-2 caption layer. Runs on a settled frame only, in the background,
+ * and patches the description onto the current result when it lands. Never
+ * blocks the live loop; a failed or slow generation is simply dropped.
+ */
+async function maybeDescribeScene(previous: AnalysisResult): Promise<void> {
+  if (descriptionInFlight || analyzing) return;
+  if (getFlorenceStatus() !== "ready") return;
+  const now = Date.now();
+  if (now - lastDescriptionRun < 20_000) return; // one description per settle event
+
+  descriptionInFlight = true;
+  lastDescriptionRun = now;
+  let frame: HTMLCanvasElement | null = null;
+  try {
+    frame = captureFrame(768, 432);
+    if (!frame) return;
+    const res = await analyzeWithFlorence(frame, { caption: true, od: false });
+    if (res.status !== "ready" || !res.description) return;
+    const text = res.description.trim();
+    if (!text) return;
+    lastDescription = text;
+    latest = { ...previous, description: text, timestamp: Date.now() };
+    onResult?.(latest);
+  } catch {
+    // A caption is a bonus; the fast tier already produced a result.
+  } finally {
+    if (frame) releasePoolCanvas(frame);
+    descriptionInFlight = false;
+  }
 }
 
 /**
@@ -655,7 +698,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     });
     if (getFlorenceStatus() === "ready") heavy.push({
       name: "Florence-2", ready: true,
-      run: async () => { const f = await analyzeWithFlorence(target, { caption: false }); return { objects: f.objects, description: f.description || undefined }; },
+      run: async () => { const f = await analyzeWithFlorence(target, { caption: true, od: false }); return { objects: f.objects, description: f.description || undefined }; },
     });
     if (isNemotronEnabled()) heavy.push({
       name: "Nemotron", ready: true,
@@ -944,7 +987,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       frameW: target.width, frameH: target.height,
       ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
       objects: stable,
-      description: engineLabel.includes("Florence") ? florenceDescription : undefined,
+      description: engineLabel.includes("Florence") ? florenceDescription : lastDescription,
       engineLabel,
       motion: null,
       composites: deriveComposites(stable, relationships),

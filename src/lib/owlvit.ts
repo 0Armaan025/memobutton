@@ -102,3 +102,15 @@ export async function detectOpenVocabulary(
     return { objects: [], status: "error", error: owlError ?? undefined };
   }
 }
+
+// Debug hook: load/inspect/run the open-vocabulary tier from a console or test.
+if (typeof window !== "undefined") {
+  (window as any).__MEMO_OWL = {
+    load: (onProgress?: any) => loadOwlVit(onProgress),
+    detect: (canvas: HTMLCanvasElement, labels?: string[], minScore?: number) =>
+      detectOpenVocabulary(canvas, labels, minScore),
+    status: () => owlStatus,
+    error: () => owlError,
+    progress: () => owlProgress,
+  };
+}

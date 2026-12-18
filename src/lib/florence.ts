@@ -81,14 +81,14 @@ export interface FlorenceAnalysis {
 }
 
 /** Full local analysis in the vision worker: dense detection (+ optional caption). */
-export async function analyzeWithFlorence(canvas: HTMLCanvasElement, opts: { caption?: boolean } = {}): Promise<FlorenceAnalysis> {
+export async function analyzeWithFlorence(canvas: HTMLCanvasElement, opts: { caption?: boolean; od?: boolean } = {}): Promise<FlorenceAnalysis> {
   if (status !== "ready") {
     return { objects: [], description: "", status: status === "loading" ? "loading" : "error", error: "Model not loaded yet — press Apply in Settings" };
   }
   try {
     const { pixels, width, height } = canvasToTransferablePixels(canvas);
     const res: any = await callVision(
-      { type: "analyze-florence", pixels, width, height, caption: opts.caption !== false },
+      { type: "analyze-florence", pixels, width, height, caption: opts.caption !== false, od: opts.od !== false },
       [pixels]
     );
     return {
@@ -101,4 +101,14 @@ export async function analyzeWithFlorence(canvas: HTMLCanvasElement, opts: { cap
     error = err?.message ?? String(err);
     return { objects: [], description: "", status: "error", error: error ?? undefined };
   }
+}
+
+// Debug hook: load/run the Florence-2 tier from a console or test.
+if (typeof window !== "undefined") {
+  (window as any).__MEMO_FLORENCE = {
+    load: () => loadFlorence(),
+    analyze: (canvas: HTMLCanvasElement, opts?: { caption?: boolean }) => analyzeWithFlorence(canvas, opts),
+    status: () => status,
+    error: () => error,
+  };
 }

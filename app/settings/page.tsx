@@ -98,7 +98,7 @@ export default function SettingsPage() {
     setMinConf(getMinConfidence());
     setOcrOn(getOcrEnabled());
     if (ok) {
-      setMessage("Florence-2 ready — select it as the local engine and open the Live tab.");
+      setMessage("Florence-2 ready — it will describe the scene on the Live tab (works with any engine).");
       setTimeout(() => setMessage(null), 6000);
     }
     return ok;
@@ -132,7 +132,7 @@ export default function SettingsPage() {
     { id: "yolo", title: "YOLOv10-nano", desc: "Default. ONNX Runtime in a Web Worker with WebGPU/WASM acceleration. mAP 38.5 on COCO vs ~23 for COCO-SSD, at roughly half the inference time. About 5 MB, cached after first load.", badge: "Default · fastest and most accurate" },
     { id: "coco", title: "TensorFlow COCO-SSD", desc: "Older but proven fallback. 80 common classes. Runs on the main thread, smaller download. Keep as the fallback for YOLO failures.", badge: "Fallback" },
     { id: "ensemble", title: "Combined", desc: "Runs COCO every cycle plus one heavy model per cycle in rotation (OWL-ViT / Florence-2 / Nemotron), merged by agreement. Load heavy models first. Slower but deepest.", badge: "Opt-in · combined" },
-    { id: "florence", title: "Florence-2", desc: "Microsoft's strongest local vision-language model. Dense detection with boxes, minute-detail captions, and phrase grounding. About 103 MB; load it below first.", badge: "Strongest local" },
+    { id: "florence", title: "Florence-2", desc: "Microsoft's vision-language model. Writes a real natural-language description of the scene, such as a brown dog looking at the camera. About 200 MB; load it below first. Once loaded it also captions the scene for any other engine.", badge: "Scene captions" },
     { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene and relationship reasoning. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },
   ] as const;
 
@@ -213,7 +213,7 @@ export default function SettingsPage() {
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button type="button" onClick={handleLoadFlorence} disabled={flStatus === "loading" || flStatus === "ready"} className="btn btn-primary">
                   <Zap className="h-4 w-4" aria-hidden="true" />
-                  {flStatus === "loading" ? "Downloading" : flStatus === "ready" ? "Florence-2 loaded" : flStatus === "error" ? "Retry download" : "Download and load Florence-2"}
+                  {flStatus === "loading" ? "Downloading" : flStatus === "ready" ? "Florence-2 loaded" : flStatus === "error" ? "Retry download" : "Download and load Florence-2 (about 200 MB)"}
                 </button>
                 <button type="button" onClick={handleApplyModels} className="btn btn-secondary">
                   <CircleCheck className="h-4 w-4" aria-hidden="true" /> Apply models now
