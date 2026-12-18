@@ -28,13 +28,24 @@ export interface ImageDataLike {
 let modelPromise: Promise<any> | null = null;
 let modelName = "lite_mobilenet_v2";
 
+// A model fetch that never settles (blocked CDN, stalled connection) would
+// otherwise wedge the whole observation loop on a shared cached promise.
+const MODEL_LOAD_TIMEOUT_MS = 25_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 export function getModelName(): string {
   return modelName;
 }
 
 async function getModel() {
   if (modelPromise) return modelPromise;
-  modelPromise = (async () => {
+  modelPromise = withTimeout((async () => {
     const tf = await import("@tensorflow/tfjs-core");
     await import("@tensorflow/tfjs-backend-webgl"); // registers the webgl backend
     await tf.ready();
@@ -54,7 +65,12 @@ async function getModel() {
       modelName = "lite_mobilenet_v2";
       return model;
     }
-  })();
+  })(), MODEL_LOAD_TIMEOUT_MS, "COCO-SSD model load").catch((err) => {
+    // Drop the failed promise so a later call can retry instead of hanging
+    // on a cached rejection.
+    modelPromise = null;
+    throw err;
+  });
   return modelPromise;
 }
 

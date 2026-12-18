@@ -801,7 +801,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       // run COCO every cycle so the feed never goes blank.
       if (getYoloStatus() !== "ready") {
         preloadYolo();
-        const coco = await detectObjects(target);
+        const coco = await detectObjects(target).catch(() => ({ objects: [] as DetectedObject[] }));
         objects = coco.objects;
         engineLabel = getYoloStatus() === "loading" ? "YOLO warming up · COCO fallback" : `YOLO failed (${(getYoloError() ?? "unknown").slice(0, 50)}) · COCO fallback`;
       } else {
@@ -811,7 +811,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
         error = yolo.error;
         engineLabel = yolo.status === "ready" ? "YOLOv10-nano · ONNX Runtime" : "YOLOv10-nano failed · COCO fallback";
         if (yolo.status !== "ready" || !objects.length) {
-          const coco = await detectObjects(target);
+          const coco = await detectObjects(target).catch(() => ({ objects: [] as DetectedObject[] }));
           if (coco.objects.length) { objects = coco.objects; status = "ready"; engineLabel = "YOLOv10-nano retry · COCO fallback"; }
         }
       }
@@ -876,8 +876,9 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       error = coco.error;
     }
 
-    // Region inspection is expensive: run it only every 3rd cycle.
-    if (cycleCount % 5 === 0) {
+    // Region inspection is expensive: run it only every 3rd cycle, and only
+    // for engines that actually use COCO crops (YOLO would double the work).
+    if (cycleCount % 5 === 0 && getLocalEngine() !== "yolo") {
       try {
         const regionObjs = await inspectRegions(target, objects);
         if (regionObjs.length) {
@@ -893,7 +894,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     // capped at 0.45 and still face the final plausibility filter.
     // Fusion re-runs the detector on the video thumbnail: only on alternate
     // cycles so every other analysis is a single fast pass.
-    if (target !== canvas && cycleCount % 4 === 0) {
+    if (target !== canvas && cycleCount % 4 === 0 && getLocalEngine() !== "yolo") {
       try {
         const videoRaw = await detectObjects(canvas);
         if (videoRaw.objects.length) {
