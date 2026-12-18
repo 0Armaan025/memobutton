@@ -4,7 +4,7 @@ import { Card, Field, Notice, PageHeader, Pill, SectionHeader, Skeleton as Skel,
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, getOcrEnabled, setOcrEnabled, type LocalEngine } from "@/lib/settings";
 import { getOwlStatus } from "@/lib/owlvit";
-import { loadYolo, getYoloStatus, getYoloError } from "@/lib/yolo";
+import { loadYolo, getYoloStatus, getYoloError, preloadYoloDeep, getYoloDeepStatus } from "@/lib/yolo";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, deleteAll, exportAll } from "@/lib/memory";
@@ -111,7 +111,8 @@ export default function SettingsPage() {
     }
     setFlStatus(getFlorenceStatus());
     if (localEngine === "yolo" && getYoloStatus() !== "ready") { setMessage("Loading YOLOv10-nano…"); await loadYolo(); }
-    setMessage(`Applied: ${localEngine.toUpperCase()} · YOLO ${getYoloStatus()} · Florence ${getFlorenceStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
+    if (localEngine === "yolo" && getYoloDeepStatus() === "idle") { preloadYoloDeep(); }
+    setMessage(`Applied: ${localEngine.toUpperCase()} · YOLO ${getYoloStatus()} · Deep ${getYoloDeepStatus()} · Florence ${getFlorenceStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
     setTimeout(() => setMessage(null), 7000);
   }
 

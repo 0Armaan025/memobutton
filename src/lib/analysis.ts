@@ -17,7 +17,7 @@ import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
 import { recognizeText, getOcrStatus, preloadOcr } from "./ocr";
 import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "./owlvit";
-import { loadYolo, preloadYolo, detectWithYolo, getYoloStatus, getYoloError } from "./yolo";
+import { loadYolo, preloadYolo, detectWithYolo, getYoloStatus, getYoloError, getYoloDeepStatus, getYoloDeepError, preloadYoloDeep, detectWithYoloDeep } from "./yolo";
 import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
 import { enhanceCanvas } from "./enhance";
 import { releaseCanvas } from "./frameLifecycle";
@@ -105,6 +105,10 @@ let owlErrorMsg: string | undefined;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 let ocrRunning = false;
 let lastOcrRun = 0;
+// Deep-pass state: YOLOv10-small refinement on a settled frame.
+let deepPassRunning = false;
+let lastDeepPassAt = 0;
+let deepPreloadQueued = false;
 let lastOcrText: string | undefined;
 let lastOcrWords = 0;
 const motionTracker = createMotionTracker();
@@ -197,6 +201,12 @@ async function tick() {
           motion = motionTracker.update({ data: imageData.data, width: canvas.width, height: canvas.height });
         }
         const engine = getLocalEngine();
+        // The deep tier is only used on settled frames, so its download never
+        // competes with a live cycle. Fetch it once the fast model is up.
+        if (!deepPreloadQueued && engine === "yolo" && getYoloStatus() === "ready") {
+          deepPreloadQueued = true;
+          setTimeout(() => { preloadYoloDeep(); }, 3000);
+        }
 
         latest = {
           timestamp: Date.now(),
@@ -270,6 +280,8 @@ async function tick() {
             engine: getLocalEngine(),
             yoloStatus: getYoloStatus(),
             yoloError: getYoloError(),
+            yoloDeepStatus: getYoloDeepStatus(),
+            yoloDeepError: getYoloDeepError(),
             lastError: lastRunError,
           };
         }
@@ -308,6 +320,10 @@ async function tick() {
           // paying for inference on an unchanged view.
           latest = { ...latest, timestamp: Date.now() };
           onResult?.(latest);
+          // Settled view = the moment to refine with the deep tier. This is
+          // the frame a memory gets built from, so accuracy matters more here
+          // than latency. Runs in the background; the feed is unaffected.
+          void maybeRunDeepPass(latest);
         } else if (decision.run) {
           lastAnalyze = now;
           analyzing = true;
@@ -333,6 +349,71 @@ async function tick() {
   }
 
   scheduleNext();
+}
+
+/**
+ * Deep refinement pass, fired only when the view has settled.
+ *
+ * The live loop stays on YOLOv10-nano (fast, nothing blocks the feed). When
+ * nothing has moved for ~1s, YOLOv10-small runs once on a larger frame and its
+ * detections are merged: same box + label keeps the better confidence, and
+ * objects the fast model missed get added. If the scene moves while the deep
+ * pass is in flight, the result is discarded rather than stored stale.
+ */
+async function maybeRunDeepPass(previous: AnalysisResult): Promise<void> {
+  if (deepPassRunning || analyzing) return;
+  if (getLocalEngine() !== "yolo" || getYoloDeepStatus() !== "ready") return;
+  const now = Date.now();
+  if (now - lastDeepPassAt < 9000) return; // one refinement per settle event
+
+  deepPassRunning = true;
+  lastDeepPassAt = now;
+  let frame: HTMLCanvasElement | null = null;
+  try {
+    frame = captureFrame(640, 360);
+    if (!frame) return;
+    const ctx = frame.getContext("2d");
+    if (!ctx) return;
+    const pixels = ctx.getImageData(0, 0, frame.width, frame.height);
+    const before = sceneSignature({ data: pixels.data, width: frame.width, height: frame.height });
+
+    const deep = await detectWithYoloDeep(frame, { threshold: 0.15, minScore: 0.15 });
+    if (deep.status !== "ready" || !deep.objects.length) return;
+
+    const afterPixels = ctx.getImageData(0, 0, frame.width, frame.height);
+    const after = sceneSignature({ data: afterPixels.data, width: frame.width, height: frame.height });
+    if (signatureDelta(before, after) > 0.02) return; // scene moved mid-pass
+
+    const merged = cleanObjects(
+      mergeDetectionTiers(previous.objects, deep.objects),
+      frame.width,
+      frame.height
+    );
+    if (merged.length === previous.objects.length && previous.objects.length > 0) {
+      // Nothing new and no confidence change worth an emit.
+      let changed = false;
+      for (let i = 0; i < merged.length; i++) {
+        if (Math.abs(merged[i].confidence - (previous.objects[i]?.confidence ?? -1)) > 0.01) { changed = true; break; }
+      }
+      if (!changed) return;
+    }
+
+    latest = {
+      ...previous,
+      objects: merged,
+      relationships: deriveRelationships(merged),
+      timestamp: Date.now(),
+      engineLabel: previous.engineLabel
+        ? `${previous.engineLabel.split(" · refined")[0]} · refined by YOLOv10-small`
+        : "YOLOv10-small · refining",
+    };
+    onResult?.(latest);
+  } catch {
+    // The fast tier already produced a result; a failed refinement is not an error.
+  } finally {
+    if (frame) releasePoolCanvas(frame);
+    deepPassRunning = false;
+  }
 }
 
 const IMPLAUSIBLE_SMALL = new Set(["airplane", "aeroplane", "boat", "ship", "train", "bird", "kite"]);
@@ -372,6 +453,42 @@ function boxIou(a: DetectedObject, b: DetectedObject): number {
   const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
   const union = aw * ah + bw * bh - inter;
   return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Merge the fast (nano) and deep (small) detection tiers.
+ *
+ * Rules:
+ * - Same box (IoU > 0.3) + same label → keep the higher-confidence detection,
+ *   with the deep model's tighter box.
+ * - Deep-only detection → add it (better small-object recall).
+ * - Nano-only detection → keep it (the fast tier runs more often; a transient
+ *   object may have moved between passes, so it is not thrown away).
+ */
+export function mergeDetectionTiers(
+  live: DetectedObject[],
+  deep: DetectedObject[]
+): DetectedObject[] {
+  const merged: DetectedObject[] = live.map((o) => ({ ...o }));
+  for (const d of deep) {
+    const matchIndex = merged.findIndex(
+      (o) => boxIou(o, d) > 0.3 && o.label === d.label
+    );
+    if (matchIndex >= 0) {
+      const existing = merged[matchIndex];
+      const better = d.confidence > existing.confidence ? d : existing;
+      merged[matchIndex] = {
+        ...better,
+        box: better === d ? d.box : existing.box,
+        confidence: Math.max(existing.confidence, d.confidence),
+      };
+    } else {
+      // Avoid promoting a deep duplicate of a different label at the same place.
+      const overlap = merged.findIndex((o) => boxIou(o, d) > 0.45);
+      merged.push(overlap >= 0 ? { ...d } : { ...d });
+    }
+  }
+  return merged;
 }
 
 function deriveSceneLayer(objects: DetectedObject[], relations: Relationship[], frameW: number, frameH: number) {

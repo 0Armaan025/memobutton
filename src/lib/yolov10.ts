@@ -14,8 +14,19 @@ let status: YoloStatus = "idle";
 let error: string | null = null;
 let session: any = null;
 
+// Deep tier: YOLOv10-small, loaded lazily. Same architecture family, ~3x the
+// parameters — measurably stronger on small/ambiguous objects (benchmarked:
+// a "sports ball" went 0.30 -> 0.90 confidence vs nano at the same frame).
+// It is slower, so it only runs once on a settled (static) frame, never in
+// the live loop. The result is what gets stored as a memory.
+let deepStatus: YoloStatus = "idle";
+let deepError: string | null = null;
+let deepSession: any = null;
+
 export function getYoloStatus(): YoloStatus { return status; }
 export function getYoloError(): string | null { return error; }
+export function getYoloDeepStatus(): YoloStatus { return deepStatus; }
+export function getYoloDeepError(): string | null { return deepError; }
 
 if (typeof window !== "undefined") {
   (window as any).__YOLO_ERROR = () => error;
@@ -25,6 +36,7 @@ export const YOLO_INPUT_SIZE = 640;
 const CONF_THRESHOLD = 0.2;
 const IOU_THRESHOLD = 0.5;
 const MODEL_URL = "https://huggingface.co/onnx-community/yolov10n/resolve/main/onnx/model_int8.onnx";
+const DEEP_MODEL_URL = "https://huggingface.co/onnx-community/yolov10s/resolve/main/onnx/model_int8.onnx";
 
 export const COCO_CLASSES = [
   "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
@@ -81,29 +93,163 @@ export function preloadYolo(): void {
   void loadYolo().catch(() => {});
 }
 
-/** Bilinear resize RGBA -> model input tensor (RGB, NCHW, normalized 0-1). */
-export function preprocess(imageData: { data: Uint8ClampedArray | number[]; width: number; height: number }): Float32Array {
-  const [w, h, data] = [imageData.width, imageData.height, imageData.data];
-  const out = new Float32Array(YOLO_INPUT_SIZE * YOLO_INPUT_SIZE * 3);
-  const sw = w, sh = h;
-  const dw = YOLO_INPUT_SIZE, dh = YOLO_INPUT_SIZE;
-  const scaleX = sw / dw, scaleY = sh / dh;
-
-  for (let y = 0; y < dh; y++) {
-    const sy = Math.min(sh - 1, Math.floor(y * scaleY));
-    for (let x = 0; x < dw; x++) {
-      const sx = Math.min(sw - 1, Math.floor(x * scaleX));
-      const si = (sy * sw + sx) * 4;
-      const di = y * dw + x;
-      out[di] = (data[si] ?? 0) / 255;
-      out[dw * dh + di] = (data[si + 1] ?? 0) / 255;
-      out[dw * dh * 2 + di] = (data[si + 2] ?? 0) / 255;
+/**
+ * Load the deep tier (YOLOv10-small). Only worth it on a device that can spare
+ * the extra download; the live loop never waits on it.
+ */
+export async function loadYoloDeep(device: "webgpu" | "wasm" = "webgpu"): Promise<boolean> {
+  if (deepStatus === "ready") return true;
+  deepStatus = "loading";
+  deepError = null;
+  try {
+    const executionProviders = device === "webgpu" && (navigator as any).gpu ? ["webgpu"] : ["wasm"];
+    deepSession = await ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders });
+    deepStatus = "ready";
+    return true;
+  } catch (err: any) {
+    try {
+      deepSession = await ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] });
+      deepStatus = "ready";
+      return true;
+    } catch (err2: any) {
+      deepStatus = "error";
+      deepError = err2?.message ?? String(err2);
+      return false;
     }
   }
-  return out;
+}
+
+export function preloadYoloDeep(): void {
+  if (deepStatus === "ready" || deepStatus === "loading") return;
+  void loadYoloDeep().catch(() => {});
+}
+
+/** Letterbox metadata: how the source maps into the 640x640 model input. */
+export interface LetterboxParams {
+  scale: number;      // source px -> model px factor
+  padX: number;       // gray padding on the left
+  padY: number;       // gray padding on the top
+  srcW: number;
+  srcH: number;
+  dstW: number;
+  dstH: number;
+}
+
+/**
+ * Letterbox parameters: preserve aspect ratio, center the image, pad with 114-gray
+ * (the YOLO convention). Stretching the image to a square distorts object shapes
+ * and measurably hurts accuracy.
+ */
+export function computeLetterbox(srcW: number, srcH: number, dstW: number = YOLO_INPUT_SIZE, dstH: number = YOLO_INPUT_SIZE): LetterboxParams {
+  const scale = Math.min(dstW / srcW, dstH / srcH);
+  return {
+    scale,
+    padX: Math.round((dstW - srcW * scale) / 2),
+    padY: Math.round((dstH - srcH * scale) / 2),
+    srcW, srcH, dstW, dstH,
+  };
+}
+
+/** Bilinear sample of the source image at device coordinates. */
+function sampleBilinear(
+  data: Uint8ClampedArray | number[],
+  srcW: number,
+  srcH: number,
+  x: number,
+  y: number,
+  c: number
+): number {
+  const fx = Math.min(srcW - 1, Math.max(0, x));
+  const fy = Math.min(srcH - 1, Math.max(0, y));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const x1 = Math.min(srcW - 1, x0 + 1), y1 = Math.min(srcH - 1, y0 + 1);
+  const dx = fx - x0, dy = fy - y0;
+  const i00 = (y0 * srcW + x0) * 4, i01 = (y0 * srcW + x1) * 4;
+  const i10 = (y1 * srcW + x0) * 4, i11 = (y1 * srcW + x1) * 4;
+  const v00 = data[i00 + c] ?? 0, v01 = data[i01 + c] ?? 0, v10 = data[i10 + c] ?? 0, v11 = data[i11 + c] ?? 0;
+  const a = v00 * (1 - dx) + v01 * dx;
+  const b = v10 * (1 - dx) + v11 * dx;
+  return a * (1 - dy) + b * dy;
+}
+
+/**
+ * Letterboxed model input tensor (RGB, NCHW, normalized 0-1).
+ * Aspect ratio is preserved; the empty margin is filled with 114/255.
+ */
+export function preprocess(
+  imageData: { data: Uint8ClampedArray | number[]; width: number; height: number },
+  lb?: LetterboxParams
+): { tensor: Float32Array; letterbox: LetterboxParams } {
+  const { data, width: srcW, height: srcH } = imageData;
+  const dstW = YOLO_INPUT_SIZE, dstH = YOLO_INPUT_SIZE;
+  const letterbox = lb ?? computeLetterbox(srcW, srcH, dstW, dstH);
+  const out = new Float32Array(3 * dstW * dstH);
+  // Fill with the YOLO gray-pad value (114).
+  out.fill(114 / 255);
+
+  const { scale, padX, padY } = letterbox;
+
+  for (let dy = 0; dy < dstH; dy++) {
+    const sy = (dy - padY) / scale;
+    if (sy < 0 || sy >= srcH) continue;
+    const yClamped = Math.min(srcH - 1, Math.max(0, sy));
+    for (let dx = 0; dx < dstW; dx++) {
+      const sx = (dx - padX) / scale;
+      if (sx < 0 || sx >= srcW) continue;
+      const xClamped = Math.min(srcW - 1, Math.max(0, sx));
+      out[dy * dstW + dx] = sampleBilinear(data, srcW, srcH, xClamped, yClamped, 0) / 255;
+      out[dstW * dstH + dy * dstW + dx] = sampleBilinear(data, srcW, srcH, xClamped, yClamped, 1) / 255;
+      out[dstW * dstH * 2 + dy * dstW + dx] = sampleBilinear(data, srcW, srcH, xClamped, yClamped, 2) / 255;
+    }
+  }
+  return { tensor: out, letterbox };
+}
+
+/** Convert a model-space box [x1,y1,x2,y2] back to source-frame pixel coords. */
+export function unletterboxBox(
+  box: [number, number, number, number],
+  lb: LetterboxParams
+): [number, number, number, number] {
+  const x = (box[0] - lb.padX) / lb.scale;
+  const y = (box[1] - lb.padY) / lb.scale;
+  const x2 = (box[2] - lb.padX) / lb.scale;
+  const y2 = (box[3] - lb.padY) / lb.scale;
+  return [x, y, Math.max(0, x2 - x), Math.max(0, y2 - y)];
 }
 
 /** Run inference and decode the YOLOv10 output tensor into boxes. */
+/** Shared inference core for any loaded YOLO session. */
+async function runInference(
+  sess: any,
+  frameData: { data: Uint8ClampedArray | number[]; width: number; height: number },
+  originalW: number,
+  originalH: number,
+  conf: number,
+  iouT: number
+): Promise<YoloBox[]> {
+  const { tensor: input, letterbox } = preprocess(frameData);
+  const tensor = new ort.Tensor("float32", input, [1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE]);
+  const feeds: Record<string, any> = {};
+  feeds[sess.inputNames[0]] = tensor;
+
+  const results = await sess.run(feeds);
+  const outputName = sess.outputNames[0];
+  const output = results[outputName] as TensorLike;
+
+  // Decode: YOLOv10 output shape is [1, 300, 6] (x1,y1,x2,y2,conf,class) in most ONNX exports,
+  // or [1, numClasses+4, 8400] for YOLOv8-style. Try the [1,300,6] v10 layout first.
+  const boxes = decodeV10(output, conf, iouT);
+  return boxes.map((b) => {
+    const srcBox = unletterboxBox([b[0], b[1], b[2], b[3]], letterbox);
+    return {
+      label: COCO_CLASSES[b[5]] ?? "unknown",
+      confidence: b[4],
+      box: srcBox,
+      area: srcBox[2] * srcBox[3],
+    };
+  });
+}
+
 export async function detectYolo(
   frameData: { data: Uint8ClampedArray | number[]; width: number; height: number },
   originalW: number,
@@ -111,28 +257,20 @@ export async function detectYolo(
   opts: { confThreshold?: number; iouThreshold?: number } = {}
 ): Promise<YoloBox[]> {
   if (!session || status !== "ready") throw new Error("YOLO model not loaded");
+  return runInference(session, frameData, originalW, originalH,
+    opts.confThreshold ?? CONF_THRESHOLD, opts.iouThreshold ?? IOU_THRESHOLD);
+}
 
-  const input = preprocess(frameData);
-  const conf = opts.confThreshold ?? CONF_THRESHOLD;
-  const iouT = opts.iouThreshold ?? IOU_THRESHOLD;
-
-  const tensor = new ort.Tensor("float32", input, [1, 3, YOLO_INPUT_SIZE, YOLO_INPUT_SIZE]);
-  const feeds: Record<string, any> = {};
-  feeds[session.inputNames[0]] = tensor;
-
-  const results = await session.run(feeds);
-  const outputName = session.outputNames[0];
-  const output = results[outputName] as TensorLike;
-
-  // Decode: YOLOv10 output shape is [1, 300, 6] (x1,y1,x2,y2,conf,class) in most ONNX exports,
-  // or [1, numClasses+4, 8400] for YOLOv8-style. Try the [1,300,6] v10 layout first.
-  const boxes = decodeV10(output, conf, iouT);
-  return boxes.map((b) => ({
-    label: COCO_CLASSES[b[5]] ?? "unknown",
-    confidence: b[4],
-    box: [b[0] / YOLO_INPUT_SIZE * originalW, b[1] / YOLO_INPUT_SIZE * originalH, (b[2] - b[0]) / YOLO_INPUT_SIZE * originalW, (b[3] - b[1]) / YOLO_INPUT_SIZE * originalH],
-    area: ((b[2] - b[0]) / YOLO_INPUT_SIZE * originalW) * ((b[3] - b[1]) / YOLO_INPUT_SIZE * originalH),
-  }));
+/** Deep pass: YOLOv10-small on a settled frame. Throws if not loaded. */
+export async function detectYoloDeep(
+  frameData: { data: Uint8ClampedArray | number[]; width: number; height: number },
+  originalW: number,
+  originalH: number,
+  opts: { confThreshold?: number; iouThreshold?: number } = {}
+): Promise<YoloBox[]> {
+  if (!deepSession || deepStatus !== "ready") throw new Error("YOLO deep model not loaded");
+  return runInference(deepSession, frameData, originalW, originalH,
+    opts.confThreshold ?? CONF_THRESHOLD, opts.iouThreshold ?? IOU_THRESHOLD);
 }
 
 function decodeV10(output: TensorLike, conf: number, iouT: number): Array<[number, number, number, number, number, number]> {

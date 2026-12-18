@@ -3,13 +3,15 @@
 AI-powered wearable visual memory assistant. Mobile-first PWA, local-first, privacy-first.
 
 **Current engine stack** (free, on-device):
-1. **YOLOv10-nano** via ONNX Runtime Web (default) — mAP 38.5, ~5MB, ~5-15ms inference in a Web Worker with WebGPU/WASM
-2. **TensorFlow COCO-SSD** — on-device fallback, always available
-3. **Florence-2** (opt-in) — Microsoft VLM, 103MB, dense detection + captions
-4. **Nemotron VL 120B** (opt-in cloud) — NVIDIA free API
-5. **OCR** — Tesseract.js in a Web Worker
+1. **YOLOv10-nano** via ONNX Runtime Web (live tier) — mAP 38.5, ~5MB, ~5-15ms inference in a Web Worker with WebGPU/WASM
+2. **YOLOv10-small** (refinement tier) — mAP 46.5, ~7.6MB, runs once on a settled frame to catch small/ambiguous objects the fast tier misses
+3. **TensorFlow COCO-SSD** — on-device fallback, always available
+4. **Florence-2** (opt-in) — Microsoft VLM, 103MB, dense detection + captions
+5. **Nemotron VL 120B** (opt-in cloud) — NVIDIA free API
+6. **OCR** — Tesseract.js in a Web Worker
 
 **Key speed/accuracy improvements:**
+- Two-tier detection: nano keeps the feed live, small refines the frame a memory is built from
 - Motion-gated inference: zero CPU on static scenes, re-run only on movement
 - Multi-frame confirmation: objects must appear in 3+ consecutive frames
 - Color/size/location matching for persistent object identity
