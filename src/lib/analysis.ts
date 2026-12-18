@@ -208,10 +208,13 @@ async function tick() {
         // WASM-only device the deep pass would take seconds and block the
         // worker, so we skip it entirely rather than degrade the live feed.
         if (!deepPreloadQueued && engine === "yolo" && getYoloStatus() === "ready") {
-          deepPreloadQueued = true;
-          const fastEnough = pipeline.getState().emaFrameMs < 250;
-          if (fastEnough) {
-            setTimeout(() => { preloadYoloDeep(); }, 3000);
+          // Decide only once a REAL inference has been timed (ema > 0).
+          // Deciding while ema is still 0 would download the 7.6MB small
+          // model on every device and then never use it on slow hardware.
+          const ema = pipeline.getState().emaFrameMs;
+          if (ema > 0) {
+            deepPreloadQueued = true;
+            if (ema < 250) setTimeout(() => { preloadYoloDeep(); }, 3000);
           }
         }
 
