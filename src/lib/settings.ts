@@ -25,7 +25,7 @@ export function getLocalEngine(): LocalEngine {
   try {
     const v = localStorage.getItem(LOCAL_ENGINE_KEY);
     return v === "florence" || v === "owlvit" || v === "coco" || v === "ensemble" || v === "yolo" ? v : "yolo";
-  } catch { return "coco"; }
+  } catch { return "yolo"; } // SSR has no localStorage: must match the client default or React hydration breaks
 }
 export function setLocalEngine(engine: LocalEngine): void {
   try { localStorage.setItem(LOCAL_ENGINE_KEY, engine); } catch {}

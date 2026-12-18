@@ -13,8 +13,7 @@ import { getAllObjects, type StoredObject } from "@/lib/memory";
 import { Brain, ShieldCheck, History, Camera, Sparkles, ArrowRight, Search, ScanEye } from "lucide-react";
 import type { AnalysisResult } from "@/lib/analysis";
 
-function greeting(): string {
-  const hour = new Date().getHours();
+function greeting(hour: number): string {
   if (hour < 5) return "Up late";
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";
@@ -32,9 +31,14 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [now, setNow] = useState<string>("");
+  // Anything derived from the clock, localStorage or worker state must not
+  // be read during the first render: SSR would produce different text than
+  // the client and React tears the whole tree down on a hydration mismatch.
+  const [mounted, setMounted] = useState(false);
   const [warm, setWarm] = useState(getWarmStatus());
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
 
+  useEffect(() => { setMounted(true); }, []);
   useEffect(() => {
     let cancelled = false;
     getAllObjects()
@@ -71,7 +75,7 @@ export default function Dashboard() {
 
       <PageHeader
         eyebrow="MEMOBUTTON · Today"
-        title={`${greeting()}.`}
+        title={`${mounted ? greeting(new Date().getHours()) : "Welcome"}.`}
         description="Review what you saw, search your visual memory, and keep the camera ready when you need it."
         icon={Brain}
         actions={
@@ -122,7 +126,7 @@ export default function Dashboard() {
             <div className="mt-3 flex justify-end">
               <span className="chip">
                 <StatusDot tone={analysis?.ai === "nemotron" ? "accent" : "gray"} />
-                {analysis?.engineLabel ?? (warm === "loading" ? "Loading AI model…" : getLocalEngine() === "yolo" ? (getYoloStatus() === "ready" ? "YOLOv10-nano · ONNX Runtime" : "Loading YOLOv10-nano…") : `TensorFlow · ${tfModel.replace("_", " ")}`)}
+                {analysis?.engineLabel ?? (warm === "loading" ? "Loading AI model…" : mounted && getLocalEngine() === "yolo" ? (getYoloStatus() === "ready" ? "YOLOv10-nano · ONNX Runtime" : "Loading YOLOv10-nano…") : `TensorFlow · ${tfModel.replace("_", " ")}`)}
               </span>
             </div>
 

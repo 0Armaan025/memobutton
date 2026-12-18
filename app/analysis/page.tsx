@@ -135,7 +135,19 @@ export default function AnalysisPage() {
   const isPaused = cam.status === "paused";
   const isCloud = analysis?.ai === "nemotron";
   const isOwl = analysis?.ai === "owlvit" || analysis?.ai === "florence" || analysis?.ai === "ensemble";
-  const tfModel = getModelName();
+  // Engine/model names come from localStorage and worker state, which do not
+  // exist during SSR. Reading them in the first render is what caused the
+  // hydration mismatch that killed the whole page, so the pill renders a stable
+  // placeholder until after mount and fills in on the client.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+  const engineLabel = !mounted
+    ? "Starting…"
+    : analysis?.engineLabel ?? (isCloud
+      ? "Nemotron AI"
+      : mounted && getLocalEngine() === "yolo"
+        ? (getYoloStatus() === "ready" ? "YOLOv10-nano · ONNX Runtime" : getYoloStatus() === "error" ? "YOLO failed, retrying" : "Loading YOLOv10-nano…")
+        : warm === "loading" ? "Loading AI model…" : `TensorFlow · ${getModelName().replace("_", " ")}`);
   const motion = analysis?.motion?.motion ?? 0;
   const drift = motion >= 0.85;
 
@@ -151,7 +163,7 @@ export default function AnalysisPage() {
         actions={
           <Pill tone={isCloud || isOwl ? "accent" : "neutral"}>
             {isCloud ? <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> : <Brain className="h-3.5 w-3.5" aria-hidden="true" />}
-            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : getLocalEngine() === "yolo" ? (getYoloStatus() === "ready" ? "YOLOv10-nano · ONNX Runtime" : getYoloStatus() === "error" ? "YOLO failed, retrying" : "Loading YOLOv10-nano…") : warm === "loading" ? "Loading AI model…" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
+            {engineLabel}
           </Pill>
         }
       />

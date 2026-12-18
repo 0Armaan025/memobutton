@@ -80,7 +80,9 @@ export default function InsightsPage() {
   const router = useRouter();
   const [objects, setObjects] = useState<StoredObject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mounted, setMounted] = useState(false);
 
+  useEffect(() => { setMounted(true); }, []);
   useEffect(() => {
     let cancelled = false;
     getAllObjects()
@@ -113,7 +115,9 @@ export default function InsightsPage() {
   const habitList: Habit[] = habits(objects).slice(0, HABIT_LIMIT);
   const maxTotal = days.reduce((m, d) => Math.max(m, d.total), 0);
   const totalSightings = days.reduce((n, d) => n + d.total, 0);
-  const stamp = dayKey(Date.now());
+  // Never read the clock during render: the server's day and the
+  // browser's day differ across timezones, which is a hydration mismatch.
+  const stamp = mounted ? dayKey(Date.now()) : "";
 
   return (
     <div className="space-y-4 md:space-y-5">
