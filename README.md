@@ -1,5 +1,23 @@
 # MEMOBUTTON
 
+AI-powered wearable visual memory assistant. Mobile-first PWA, local-first, privacy-first.
+
+**Current engine stack** (free, on-device):
+1. **YOLOv10-nano** via ONNX Runtime Web (default) — mAP 38.5, ~5MB, ~5-15ms inference in a Web Worker with WebGPU/WASM
+2. **TensorFlow COCO-SSD** — on-device fallback, always available
+3. **Florence-2** (opt-in) — Microsoft VLM, 103MB, dense detection + captions
+4. **Nemotron VL 120B** (opt-in cloud) — NVIDIA free API
+5. **OCR** — Tesseract.js in a Web Worker
+
+**Key speed/accuracy improvements:**
+- Motion-gated inference: zero CPU on static scenes, re-run only on movement
+- Multi-frame confirmation: objects must appear in 3+ consecutive frames
+- Color/size/location matching for persistent object identity
+- Scene-change detection via 12x7 grayscale signatures
+- Adaptive cadence: 180ms floor, stretches to 1.2s under load
+- Throttled UI emits: no re-render unless something changed
+
+
 AI-powered visual memory assistant — mobile-first PWA.
 
 MEMOBUTTON observes the world around you with your phone camera, identifies objects and scene arrangements, and remembers where everything was last seen. Ask questions in plain language — "Where is my blue bottle?" — and get the latest verified location with the supporting frame.
@@ -105,10 +123,10 @@ Settings → "Local model manager" lets you explicitly download & load **Florenc
 
 MEMOBUTTON runs on-device by default (internet only for one-time model downloads, plus the opt-in Nemotron cloud path):
 
-1. **Continuous scan** — 320px video thumbnails every 120ms for quality/motion; full frames for analysis. Temporary frames live only in RAM and are released after use.
+1. **Continuous scan** — 320px video thumbnails every 200ms for quality/motion; smaller 416px frames for analysis. Frames are only captured when motion is detected. Temporary frames live only in RAM and are released after use.
 2. **Detection** — TensorFlow COCO-SSD (fast default), Florence-2 in a Web Worker (dense detection + captions), Nemotron VL (opt-in cloud). Video-thumbnail and full-image detections are fused without double-counting the same model.
 3. **Hierarchical region inspection** — large furniture regions (cupboards, shelves, tables, beds) are cropped, upscaled, and re-scanned so small objects on/inside them are found.
-4. **Furniture reasoning** — structure + contents + context decide bookshelf vs almirah vs refrigerator vs storage cabinet. Closed units report "contents unknown" instead of inventing contents.
+3.5. **Motion-gated inference** — after ~1 second of no movement, AI inference stops entirely. CPU drops to zero; results are timestamp-refreshed until something moves. — structure + contents + context decide bookshelf vs almirah vs refrigerator vs storage cabinet. Closed units report "contents unknown" instead of inventing contents.
 5. **Room report** — structured per-object report (type, evidence, contents, spatial relations) on the Live tab.
 6. **Identity** — colour + size + aspect-ratio signatures match the same physical object across sightings; latest location updates automatically, history is preserved.
 7. **OCR** — on-device Tesseract reads visible text (auto-scan in idle gaps + on-demand Scan button); stored on sightings and searchable.

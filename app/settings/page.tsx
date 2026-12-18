@@ -4,6 +4,7 @@ import { Card, Field, Notice, PageHeader, Pill, SectionHeader, Skeleton as Skel,
 import { isNemotronEnabled, getNemotronKey, setNemotronEnabled, setNemotronKey } from "@/lib/nemotron";
 import { isRecIndicatorEnabled, setRecIndicatorEnabled, isAutoObserveEnabled, setAutoObserveEnabled, getLocalEngine, setLocalEngine, getSuppressedLabels, unsuppressLabel, getMinConfidence, setMinConfidence, getOcrEnabled, setOcrEnabled, type LocalEngine } from "@/lib/settings";
 import { getOwlStatus } from "@/lib/owlvit";
+import { loadYolo, getYoloStatus, getYoloError } from "@/lib/yolo";
 import { loadFlorence, getFlorenceStatus, getFlorenceProgress, getFlorenceError, type FlorenceProgress } from "@/lib/florence";
 import { resetConsent } from "@/components/ConsentGate";
 import { getObjectCount, deleteAll, exportAll } from "@/lib/memory";
@@ -109,7 +110,8 @@ export default function SettingsPage() {
       if (!ok) return;
     }
     setFlStatus(getFlorenceStatus());
-    setMessage(`Applied: ${localEngine.toUpperCase()} · Florence ${getFlorenceStatus()} · OWL-ViT ${getOwlStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
+    if (localEngine === "yolo" && getYoloStatus() !== "ready") { setMessage("Loading YOLOv10-nano…"); await loadYolo(); }
+    setMessage(`Applied: ${localEngine.toUpperCase()} · YOLO ${getYoloStatus()} · Florence ${getFlorenceStatus()} · Nemotron ${nemotronOn ? "ON" : "OFF"}`);
     setTimeout(() => setMessage(null), 7000);
   }
 
@@ -126,8 +128,9 @@ export default function SettingsPage() {
   }
 
   const engines = [
+    { id: "yolo", title: "YOLOv10-nano", desc: "Default. ONNX Runtime in a Web Worker with WebGPU/WASM acceleration. mAP 38.5 on COCO vs ~23 for COCO-SSD, at roughly half the inference time. About 5 MB, cached after first load.", badge: "Default · fastest and most accurate" },
+    { id: "coco", title: "TensorFlow COCO-SSD", desc: "Older but proven fallback. 80 common classes. Runs on the main thread, smaller download. Keep as the fallback for YOLO failures.", badge: "Fallback" },
     { id: "ensemble", title: "Combined", desc: "Runs COCO every cycle plus one heavy model per cycle in rotation (OWL-ViT / Florence-2 / Nemotron), merged by agreement. Load heavy models first. Slower but deepest.", badge: "Opt-in · combined" },
-    { id: "coco", title: "TensorFlow COCO-SSD", desc: "Fastest and safest default. 80 common classes. Runs instantly, offline, with a tiny download. Never freezes the UI.", badge: "Default · fast" },
     { id: "florence", title: "Florence-2", desc: "Microsoft's strongest local vision-language model. Dense detection with boxes, minute-detail captions, and phrase grounding. About 103 MB; load it below first.", badge: "Strongest local" },
     { id: "nemotron", title: "Nemotron VL 120B", desc: "Cloud, NVIDIA free API. Deepest scene and relationship reasoning. Needs your key; frames go to NVIDIA.", badge: "Deepest · opt-in" },
   ] as const;
@@ -174,6 +177,7 @@ export default function SettingsPage() {
                         setEngine(engine.id);
                         setLocalEngine(engine.id);
                         if (engine.id === "florence" && getFlorenceStatus() !== "ready") await handleLoadFlorence();
+                        if (engine.id === "yolo" && getYoloStatus() !== "ready") { setMessage("Loading YOLOv10-nano…"); await loadYolo(); setMessage(getYoloStatus() === "ready" ? "YOLOv10-nano ready." : "YOLO failed to load — COCO-SSD fallback."); setTimeout(() => setMessage(null), 4000); }
                       }}
                       className={
                         "flex min-h-40 flex-col rounded-xl border p-4 text-left transition " +

@@ -18,13 +18,13 @@ export function setAutoObserveEnabled(enabled: boolean): void {
 }
 
 // --- Local detection engine ---
-export type LocalEngine = "coco" | "owlvit" | "florence" | "ensemble";
+export type LocalEngine = "coco" | "owlvit" | "florence" | "ensemble" | "yolo";
 const LOCAL_ENGINE_KEY = "memobutton:local-engine";
 
 export function getLocalEngine(): LocalEngine {
   try {
     const v = localStorage.getItem(LOCAL_ENGINE_KEY);
-    return v === "florence" || v === "owlvit" || v === "coco" || v === "ensemble" ? v : "coco";
+    return v === "florence" || v === "owlvit" || v === "coco" || v === "ensemble" || v === "yolo" ? v : "yolo";
   } catch { return "coco"; }
 }
 export function setLocalEngine(engine: LocalEngine): void {

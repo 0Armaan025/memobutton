@@ -6,6 +6,15 @@ export interface VisionProgressEvent {
   data: { file: string; status: string; loaded: number; total: number; progress?: number };
 }
 
+export type YoloInitOptions = {
+  device?: "webgpu" | "wasm";
+};
+
+export type YoloDetectOptions = {
+  threshold?: number;
+  minScore?: number;
+};
+
 type ProgressListener = (event: VisionProgressEvent) => void;
 
 let worker: Worker | null = null;

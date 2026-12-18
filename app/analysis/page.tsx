@@ -11,7 +11,8 @@ import ConsentGate from "@/components/ConsentGate";
 import { Notice, PageHeader, Pill, Skeleton as Skel, SparkBar, StatusDot } from "@/components/ui";
 import { ScanEye, Play, Square, Activity, Camera as CameraIcon, Loader2, Sparkles, Brain } from "lucide-react";
 import { getModelName } from "@/lib/detect";
-import { isAutoObserveEnabled } from "@/lib/settings";
+import { isAutoObserveEnabled, getLocalEngine } from "@/lib/settings";
+import { getYoloStatus } from "@/lib/yolo";
 import { hasConsent } from "@/components/ConsentGate";
 import { suppressLabel, getOcrEnabled } from "@/lib/settings";
 import { recognizeText } from "@/lib/ocr";
@@ -150,7 +151,7 @@ export default function AnalysisPage() {
         actions={
           <Pill tone={isCloud || isOwl ? "accent" : "neutral"}>
             {isCloud ? <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> : <Brain className="h-3.5 w-3.5" aria-hidden="true" />}
-            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : warm === "loading" ? "Loading AI model…" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
+            {analysis?.engineLabel ?? (isCloud ? "Nemotron AI" : getLocalEngine() === "yolo" ? (getYoloStatus() === "ready" ? "YOLOv10-nano · ONNX Runtime" : getYoloStatus() === "error" ? "YOLO failed, retrying" : "Loading YOLOv10-nano…") : warm === "loading" ? "Loading AI model…" : `TensorFlow · ${tfModel.replace("_", " ")}`)}
           </Pill>
         }
       />

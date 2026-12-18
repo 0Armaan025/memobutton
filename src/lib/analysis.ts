@@ -17,6 +17,7 @@ import { createMotionTracker, type MotionReading } from "./motion";
 import { getLocalEngine, getSuppressedLabels, getMinConfidence, getOcrEnabled } from "./settings";
 import { recognizeText, getOcrStatus, preloadOcr } from "./ocr";
 import { detectOpenVocabulary, getOwlStatus, getOwlError, preloadOwlVit } from "./owlvit";
+import { loadYolo, preloadYolo, detectWithYolo, getYoloStatus, getYoloError } from "./yolo";
 import { combineDetections, scaleDetections, type ModelDetections } from "./ensemble";
 import { enhanceCanvas } from "./enhance";
 import { releaseCanvas } from "./frameLifecycle";
@@ -38,7 +39,7 @@ export interface AnalysisResult {
   relationships: Relationship[];
   quality: FrameQuality | null;
   status: "ok" | "blurry" | "error";
-  ai: "nemotron" | "local" | "owlvit" | "florence" | "ensemble";
+  ai: "nemotron" | "local" | "owlvit" | "florence" | "ensemble" | "yolo";
   engineLabel: string;
   frameW: number;
   frameH: number;
@@ -118,7 +119,9 @@ export function getLatestAnalysis(): AnalysisResult | null {
 
 // Warm the default detector as soon as the app opens, so by the time the user
 // enables the camera and accepts consent the model is already initialising.
+// YOLOv10n is the default fast detector; COCO-SSD is the fallback.
 if (typeof window !== "undefined") {
+  preloadYolo();
   void warmUpDetector();
 }
 
@@ -130,6 +133,7 @@ export function startObservation(cb: (r: AnalysisResult) => void): void {
   const eng = getLocalEngine();
   if (eng === "owlvit") preloadOwlVit(); // legacy standalone only; OWL removed from ensemble (WASM Cast unsupported)
   if (eng === "florence" || eng === "ensemble") preloadFlorence();
+  if (eng === "yolo" || eng === "ensemble") preloadYolo();
   if (running) return;
   running = true;
   // Warm the detector up front: the first real analysis should not pay the
@@ -207,7 +211,11 @@ async function tick() {
           quality,
           status: quality.sharp ? "ok" : "blurry",
           ai: latest?.ai ?? (engine === "coco" ? "local" : engine),
-          engineLabel: latest?.engineLabel ?? (warmStatus === "ready" ? "Ready · analysing" : warmStatus === "error" ? "Model warming failed · retrying" : "Loading AI model…"),
+          engineLabel: latest?.engineLabel ?? (
+            engine === "yolo"
+              ? (getYoloStatus() === "ready" ? "YOLOv10-nano · analysing" : getYoloStatus() === "error" ? "YOLO failed, retrying" : "Loading YOLOv10-nano…")
+              : warmStatus === "ready" ? "Ready · analysing" : warmStatus === "error" ? "Model warming failed · retrying" : "Loading AI model…"
+          ),
           busy: analyzing,
           frameW: latest?.frameW ?? canvas.width,
           frameH: latest?.frameH ?? canvas.height,
@@ -260,6 +268,8 @@ async function tick() {
             variance: quality.laplacianVariance,
             motion: motionValue,
             engine: getLocalEngine(),
+            yoloStatus: getYoloStatus(),
+            yoloError: getYoloError(),
             lastError: lastRunError,
           };
         }
@@ -638,17 +648,37 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
   // local fallback (COCO-SSD — free, on-device)
   try {
-    const big = getLocalEngine() === "coco" ? captureFrame(416, 234) : captureFrame(1280, 720);
+    const big = (getLocalEngine() === "coco" || getLocalEngine() === "yolo") ? captureFrame(416, 234) : captureFrame(1280, 720);
     const target = big ?? canvas;
     if (enhanced) enhanceCanvas(target);
     let objects: DetectedObject[] = [];
     let status: "ready" | "loading" | "error" = "ready";
     let error: string | undefined;
-    let engineLabel = "TensorFlow COCO-SSD · mobilenet v2";
+    let engineLabel = "YOLOv10-nano · ONNX Runtime";
     let florenceDescription: string | undefined;
 
     const eng = getLocalEngine();
-    if (eng === "florence") {
+    if (eng === "yolo") {
+      // YOLOv10-nano runs in the vision worker (off the UI thread).
+      // COCO-SSD is the on-device fallback: if YOLO is still loading or failed,
+      // run COCO every cycle so the feed never goes blank.
+      if (getYoloStatus() !== "ready") {
+        preloadYolo();
+        const coco = await detectObjects(target);
+        objects = coco.objects;
+        engineLabel = getYoloStatus() === "loading" ? "YOLO warming up · COCO fallback" : `YOLO failed (${(getYoloError() ?? "unknown").slice(0, 50)}) · COCO fallback`;
+      } else {
+        const yolo = await detectWithYolo(target, { threshold: 0.2, minScore: 0.15 });
+        objects = yolo.objects;
+        status = yolo.status === "idle" ? "loading" : yolo.status;
+        error = yolo.error;
+        engineLabel = yolo.status === "ready" ? "YOLOv10-nano · ONNX Runtime" : "YOLOv10-nano failed · COCO fallback";
+        if (yolo.status !== "ready" || !objects.length) {
+          const coco = await detectObjects(target);
+          if (coco.objects.length) { objects = coco.objects; status = "ready"; engineLabel = "YOLOv10-nano retry · COCO fallback"; }
+        }
+      }
+    } else if (eng === "florence") {
       // Fresh COCO every cycle + Florence (worker) results from the previous
       // cycle, merged. Florence runs fire-and-forget in its worker, so a slow
       // or empty generation can never blank or freeze the feed.
@@ -769,7 +799,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       surfaces, zones, narrative,
       status: "ok", busy: false,
       pipeline: { ...pipeline.getState() },
-      ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : "local",
+      ai: getLocalEngine() === "florence" ? "florence" : getLocalEngine() === "owlvit" ? "owlvit" : getLocalEngine() === "yolo" ? "yolo" : "local",
       frameW: target.width, frameH: target.height,
       ocrText: lastOcrText, ocrWords: lastOcrWords, ocrBusy: ocrRunning, enhanced,
       objects: stable,

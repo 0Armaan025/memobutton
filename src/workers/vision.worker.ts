@@ -2,12 +2,15 @@
 // Vision worker: ALL heavy ONNX inference (OWL-ViT, Florence-2) runs here,
 // never on the UI thread. The main thread only transfers pixels in/out.
 import { pipeline, AutoProcessor, Florence2ForConditionalGeneration, RawImage } from "@huggingface/transformers";
+import { loadYolo, getYoloStatus, getYoloError, detectYolo } from "../lib/yolov10";
+export { preloadYolo } from "../lib/yolov10";
 
 type Detected = { label: string; confidence: number; box: [number, number, number, number]; area: number };
 
 let owlDetector: any = null;
 let florenceProcessor: any = null;
 let florenceModel: any = null;
+
 
 function post(msg: any) { (self as any).postMessage(msg); }
 function progress(engine: string, p: any) {
@@ -81,6 +84,20 @@ function mapFlorence(od: any, frameW: number, frameH: number): Detected[] {
       const image = new RawImage(new Uint8ClampedArray(m.pixels), m.width, m.height, 4);
       const raw = await owlDetector(image, m.labels);
       post({ id, type: "owl-result", objects: normalizeOwl(raw ?? [], m.minScore ?? 0.08) });
+    } else if (m.type === "init-yolo") {
+      await loadYolo(m.device ?? "webgpu");
+      if (getYoloStatus() !== "ready") throw new Error(getYoloError() ?? "YOLO failed to load");
+      post({ id, type: "yolo-ready" });
+    } else if (m.type === "detect-yolo") {
+      if (getYoloStatus() !== "ready") throw new Error("YOLOv10n not loaded in worker");
+      const frame = { data: new Uint8ClampedArray(m.pixels), width: m.width, height: m.height };
+      const boxes = await detectYolo(frame, m.width, m.height, { confThreshold: m.threshold ?? 0.2 });
+      post({ id, type: "yolo-result", objects: boxes.map((b) => ({
+        label: b.label,
+        confidence: b.confidence,
+        box: [b.box[0], b.box[1], b.box[2], b.box[3]] as [number, number, number, number],
+        area: b.area,
+      })) });
     } else if (m.type === "init-florence") {
       if (!florenceModel) {
         const MODEL = "onnx-community/Florence-2-base-ft";

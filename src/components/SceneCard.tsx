@@ -22,7 +22,7 @@ export default function SceneCard({
 }: {
   scene: SceneAnalysis;
   relationships: Relationship[];
-  ai?: "nemotron" | "local" | "owlvit" | "florence" | "ensemble";
+  ai?: "nemotron" | "local" | "owlvit" | "florence" | "ensemble" | "yolo";
   engineLabel?: string;
   description?: string;
   composites?: CompositeEntity[];
@@ -35,7 +35,7 @@ export default function SceneCard({
 }) {
   const [copied, setCopied] = useState(false);
   const isCloud = ai === "nemotron";
-  const isOwl = ai === "owlvit" || ai === "florence" || ai === "ensemble";
+  const isOwl = ai === "owlvit" || ai === "florence" || ai === "ensemble" || ai === "yolo";
 
   return (
     <section className="card p-4 md:p-5" aria-labelledby="scene-analysis-title">
