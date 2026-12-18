@@ -9,7 +9,7 @@ import { deriveRelationships, type Relationship } from "./relationships";
 import { processSighting } from "./sightings";
 import { processCloudSighting } from "./cloudSightings";
 import { isNemotronEnabled, getNemotronKey, analyzeWithNemotron, canvasToJpegDataUri, type NemotronObject } from "./nemotron";
-import { stabilizeDetections, smoothDetections } from "./stabilize";
+import { stabilizeDetections } from "./stabilize";
 import { createTracker, type TrackedDetection } from "./tracker";
 import { createPipelineController } from "./pipeline";
 import { inferSupportSurfaces, deriveZones, describeScene, type SupportSurface, type Zone } from "./scenegraph";
@@ -23,7 +23,7 @@ import { releaseCanvas } from "./frameLifecycle";
 import { releaseCanvas as releasePoolCanvas, clearCanvasPool } from "./canvasPool";
 import { analyzeWithFlorence, getFlorenceStatus, preloadFlorence } from "./florence";
 import { deriveComposites, type CompositeEntity } from "./reasoning";
-import { sameFamily } from "./identity";
+import { sameFamily, extractColorSignature, relativeArea } from "./identity";
 import type { Sighting } from "./memory";
 
 export interface AnalysisResult {
@@ -235,6 +235,12 @@ async function tick() {
         // Below this the frame is effectively unchanged (identical room, nothing moving).
         const staticScene = sceneDelta < 0.004 && latest && latest.timestamp > 0;
         staticSceneStreak = staticScene ? staticSceneStreak + 1 : 0;
+        // Sustained stillness (>5 ticks at ~200ms = ~1s of nothing moving):
+        // drop to polling mode. No inference at all until something moves.
+        const motionSuspended = staticSceneStreak > 5 && latest && latest.objects.length > 0;
+        if (motionSuspended) {
+          lastSignature = null; // force re-check on next sensor tick
+        }
 
         const motionValue = motion?.motion ?? 0;
         const decision = pipeline.decide({
@@ -287,7 +293,7 @@ async function tick() {
               });
           }
         }
-        if (staticScene && latest) {
+        if ((staticScene || motionSuspended) && latest) {
           // Refresh the result's time so "updated" stays current without
           // paying for inference on an unchanged view.
           latest = { ...latest, timestamp: Date.now() };
@@ -365,11 +371,66 @@ function deriveSceneLayer(objects: DetectedObject[], relations: Relationship[], 
   return { surfaces, zones, narrative };
 }
 
-function trackLayer(objects: DetectedObject[]) {
-  const tracks = tracker.update(objects as TrackedDetection[]).map((t) => ({
+/**
+ * Attach color + size signatures to each detection so the tracker's
+ * appearance-matching pass can keep the same physical object's identity
+ * across frames, angles and brief occlusion.
+ *
+ * A single getImageData serves the whole list — the per-box cost is only
+ * the signature arithmetic, not extra GPU readbacks.
+ */
+function attachSignatures(canvas: HTMLCanvasElement, objects: DetectedObject[]): DetectedObject[] {
+  if (!objects.length) return objects;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return objects;
+  let pixels: Uint8ClampedArray;
+  try {
+    pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  } catch {
+    return objects; // tainted canvas or no context
+  }
+  const frame = { data: pixels, width: canvas.width, height: canvas.height };
+  return objects.map((o) => {
+    const color = extractColorSignature(frame, o.box);
+    return { ...o, colorSignature: color, relArea: relativeArea(o.box, canvas.width, canvas.height) } as DetectedObject;
+  });
+}
+
+/**
+ * Feed detections through the persistent tracker and return only the
+ * CONFIRMED tracks — an object must be seen in 3+ consecutive frames
+ * before it is shown. Unstable tracks stay in tracker state (so they keep
+ * being matched) but are not displayed, which kills single-frame ghosts.
+ * Returns the smoothed box/confidence from the track, not the raw frame.
+ */
+function trackLayer(canvas: HTMLCanvasElement, objects: DetectedObject[]): {
+  tracks: Array<{ trackId: string; label: string; confidence: number; stable: boolean }>;
+  confirmed: DetectedObject[];
+  trackCount: number;
+} {
+  const signed = attachSignatures(canvas, objects);
+  const tracks = tracker.update(signed as TrackedDetection[]).map((t) => ({
     trackId: t.trackId, label: t.label, confidence: t.smearedConfidence ?? t.confidence, stable: t.stable,
   }));
-  return tracks;
+
+  const confirmed: DetectedObject[] = [];
+  for (const t of tracks) {
+    if (!t.stable) continue;
+    // Project the smoothed track box back onto its matching source detection
+    const src = signed.find((d) => sameFamily(d.label, t.label)) ?? {
+      label: t.label, confidence: t.confidence, box: [0, 0, 0, 0] as [number, number, number, number], area: 0,
+    };
+    confirmed.push({
+      label: t.label,
+      confidence: t.confidence,
+      box: src.box,
+      area: src.area,
+      colorSignature: src.colorSignature,
+      relArea: src.relArea,
+    });
+  }
+
+  return { tracks, confirmed, trackCount: tracks.length };
 }
 
 /** Hierarchical region inspection: crop each large furniture region, upscale,
@@ -481,7 +542,10 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
     const sources: ModelDetections[] = [...byEngine.entries()].map(([engine, objects]) => ({ engine, objects }));
     const merged = combineDetections(sources.map((src) => ({ engine: src.engine, objects: cleanObjects(src.objects, undefined, undefined, "candidate") })));
-    const stable = cleanObjects(stabilizeDetections(merged), target.width, target.height, "final");
+    // Confirm across frames via the tracker before the ensemble output is shown
+    const preliminary = cleanObjects(merged, target.width, target.height, "candidate");
+    const tracked = trackLayer(target, preliminary);
+    const stable = cleanObjects(tracked.confirmed, target.width, target.height, "final");
     previousObjects = stable;
     const scene = classifyScene(stable);
     const relationships = deriveRelationships(stable);
@@ -489,7 +553,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     const { surfaces, zones, narrative } = deriveSceneLayer(stable, relationships, target.width, target.height);
     const result: AnalysisResult = {
       timestamp, sharp: quality.sharp, objects: stable, scene, relationships, quality,
-      tracks: trackLayer(stable), surfaces, zones, narrative,
+      tracks: tracked.tracks, surfaces, zones, narrative,
       status: "ok", ai: "ensemble", busy: false,
       pipeline: { ...pipeline.getState() },
       engineLabel: sources.length
@@ -534,15 +598,17 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
             details: analysis.scene.details,
           };
           const timestamp = Date.now();
-          const layer = deriveSceneLayer(objects, relationships, canvas.width, canvas.height);
+          const cloudTracked = trackLayer(canvas, objects);
+          const confirmedObjects = cloudTracked.confirmed;
+          const layer = deriveSceneLayer(confirmedObjects, relationships, canvas.width, canvas.height);
           const result: AnalysisResult = {
             timestamp,
             sharp: quality.sharp,
-            objects,
+            objects: confirmedObjects,
             scene,
             relationships,
             quality,
-            tracks: trackLayer(objects),
+            tracks: cloudTracked.tracks,
             surfaces: layer.surfaces,
             zones: layer.zones,
             narrative: layer.narrative,
@@ -572,7 +638,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
 
   // local fallback (COCO-SSD — free, on-device)
   try {
-    const big = getLocalEngine() === "coco" ? captureFrame(640, 360) : captureFrame(1280, 720);
+    const big = getLocalEngine() === "coco" ? captureFrame(416, 234) : captureFrame(1280, 720);
     const target = big ?? canvas;
     if (enhanced) enhanceCanvas(target);
     let objects: DetectedObject[] = [];
@@ -681,9 +747,12 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
     if (status === "error" && !objects.length) {
       return { ...previous, quality, status: "error", error, ai: "local", busy: false, engineLabel, motion: null, composites: previous.composites ?? [], pipeline: previous.pipeline ?? { intervalMs: 900, emaFrameMs: 0, skipped: 0, analysed: 0, lastReason: "idle" }, tracks: previous.tracks ?? [], surfaces: previous.surfaces ?? [], zones: previous.zones ?? [], narrative: previous.narrative ?? [] } as AnalysisResult;
     }
-    // stabilize across frames — kills jitter without a heavy tracker
-    const smoothed = smoothDetections(previousObjects.length ? previousObjects : null, objects);
-    const stable = cleanObjects(stabilizeDetections(smoothed), target.width, target.height, "final");
+    // Multi-frame confirmation: the tracker smooths boxes/confidence across
+    // frames, keeps persistent identity (color + size + location matching),
+    // and only surfaces tracks confirmed across 3+ consecutive frames.
+    // This replaces the old raw smoothing pass entirely.
+    const tracked = trackLayer(target, objects);
+    const stable = cleanObjects(tracked.confirmed, target.width, target.height, "final");
     previousObjects = stable;
 
     const scene = classifyScene(stable);
@@ -696,7 +765,7 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       scene,
       relationships,
       quality,
-      tracks: trackLayer(stable),
+      tracks: tracked.tracks,
       surfaces, zones, narrative,
       status: "ok", busy: false,
       pipeline: { ...pipeline.getState() },

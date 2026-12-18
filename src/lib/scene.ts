@@ -1,12 +1,16 @@
 // Heuristic scene understanding — honest labels, always marked heuristic.
 // COCO classes are limited; this never claims a bookshelf/decoration it cannot see.
 
+import type { ColorSignature } from "./identity";
+
 export interface DetectedObject {
   label: string;
   confidence: number;
   box: [number, number, number, number]; // x,y,w,h
   area: number;
   sources?: string[];
+  colorSignature?: ColorSignature;
+  relArea?: number;
 }
 
 export interface SceneAnalysis {
