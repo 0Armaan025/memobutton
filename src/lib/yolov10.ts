@@ -31,8 +31,11 @@ export function getYoloDeepError(): string | null { return deepError; }
 export const YOLO_INPUT_SIZE = 640;
 const CONF_THRESHOLD = 0.2;
 const IOU_THRESHOLD = 0.5;
-const MODEL_URL = "https://huggingface.co/onnx-community/yolov10n/resolve/main/onnx/model_int8.onnx";
-const DEEP_MODEL_URL = "https://huggingface.co/onnx-community/yolov10s/resolve/main/onnx/model_int8.onnx";
+// Shipped with the app and served from our own CDN. Fetching 2.6 MB from
+// huggingface.co on first open took ~30s on a cold browser — long enough that
+// users saw "no detection at all" and assumed it was broken. Local: <1s.
+const MODEL_URL = "/models/yolov10n_int8.onnx";
+const DEEP_MODEL_URL = "/models/yolov10s_int8.onnx"; // shipped locally like the live model
 
 export const COCO_CLASSES = [
   "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",

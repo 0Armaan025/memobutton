@@ -847,9 +847,13 @@ async function runAnalysis(canvas: HTMLCanvasElement, quality: FrameQuality, pre
       // run COCO every cycle so the feed never goes blank.
       if (getYoloStatus() !== "ready") {
         preloadYolo();
+        // Loading is normal, not an error. Keep a calm label; only call it a
+        // failure after the load has actually rejected.
         const coco = await detectObjects(target).catch(() => ({ objects: [] as DetectedObject[] }));
         objects = coco.objects;
-        engineLabel = getYoloStatus() === "loading" ? "YOLO warming up · COCO fallback" : `YOLO failed (${(getYoloError() ?? "unknown").slice(0, 50)}) · COCO fallback`;
+        engineLabel = getYoloStatus() === "loading" || getYoloStatus() === "idle"
+          ? "Loading YOLOv10-nano…"
+          : `YOLO unavailable · COCO fallback`;
       } else {
         const yolo = await detectWithYolo(target, { threshold: 0.2, minScore: 0.15 });
         objects = yolo.objects;
