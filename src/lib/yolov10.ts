@@ -28,6 +28,30 @@ export function getYoloError(): string | null { return error; }
 export function getYoloDeepStatus(): YoloStatus { return deepStatus; }
 export function getYoloDeepError(): string | null { return deepError; }
 
+/**
+ * A hung model load must never leave the feed at "Loading…" forever.
+ * Reject after 20s so the caller can try the other backend / report honestly.
+ */
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); },
+           (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+
+/** Probe for a *usable* WebGPU adapter, not just the API object. */
+async function gpuUsable(): Promise<boolean> {
+  const gpu = (self as any).navigator?.gpu;
+  if (!gpu) return false;
+  try {
+    return !!(await gpu.requestAdapter());
+  } catch {
+    return false;
+  }
+}
+
+
 export const YOLO_INPUT_SIZE = 640;
 const CONF_THRESHOLD = 0.2;
 const IOU_THRESHOLD = 0.5;
@@ -69,14 +93,14 @@ export async function loadYolo(device: "webgpu" | "wasm" = "webgpu"): Promise<bo
   status = "loading";
   error = null;
   try {
-    const executionProviders = device === "webgpu" && (navigator as any).gpu ? ["webgpu"] : ["wasm"];
-    session = await ort.InferenceSession.create(MODEL_URL, { executionProviders });
+    const executionProviders = device === "webgpu" && await gpuUsable() ? ["webgpu"] : ["wasm"];
+    session = await withTimeout(ort.InferenceSession.create(MODEL_URL, { executionProviders }), 20_000, "YOLO load");
     status = "ready";
     return true;
   } catch (err: any) {
     // WebGPU may be unavailable — retry with WASM
     try {
-      session = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] });
+      session = await withTimeout(ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] }), 20_000, "YOLO WASM load");
       status = "ready";
       return true;
     } catch (err2: any) {
@@ -101,13 +125,13 @@ export async function loadYoloDeep(device: "webgpu" | "wasm" = "webgpu"): Promis
   deepStatus = "loading";
   deepError = null;
   try {
-    const executionProviders = device === "webgpu" && (navigator as any).gpu ? ["webgpu"] : ["wasm"];
-    deepSession = await ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders });
+    const executionProviders = device === "webgpu" && await gpuUsable() ? ["webgpu"] : ["wasm"];
+    deepSession = await withTimeout(ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders }), 20_000, "deep YOLO load");
     deepStatus = "ready";
     return true;
   } catch (err: any) {
     try {
-      deepSession = await ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] });
+      deepSession = await withTimeout(ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] }), 20_000, "deep YOLO WASM load");
       deepStatus = "ready";
       return true;
     } catch (err2: any) {
