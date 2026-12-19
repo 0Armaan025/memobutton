@@ -8,6 +8,13 @@
 
 import * as ort from "onnxruntime-web";
 
+// Single-thread WASM: ORT's multi-threaded build is ~28 MB and must be
+// compiled before the first inference. numThreads=1 selects the 14 MB
+// variant — half the download and compile time on first open, which was the
+// main cause of "no detection for 30 seconds".
+try { ort.env.wasm.numThreads = 1; } catch { /* environment guard */ }
+
+
 export type YoloStatus = "idle" | "loading" | "ready" | "error";
 
 let status: YoloStatus = "idle";
