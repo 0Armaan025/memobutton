@@ -8,12 +8,6 @@
 
 import * as ort from "onnxruntime-web";
 
-// Single-thread WASM: ORT's multi-threaded build is ~28 MB and must be
-// compiled before the first inference. numThreads=1 selects the 14 MB
-// variant — half the download and compile time on first open, which was the
-// main cause of "no detection for 30 seconds".
-try { ort.env.wasm.numThreads = 1; } catch { /* environment guard */ }
-
 
 export type YoloStatus = "idle" | "loading" | "ready" | "error";
 
@@ -97,7 +91,7 @@ export async function loadYolo(_device: "webgpu" | "wasm" = "wasm"): Promise<boo
   try {
     session = await withTimeout(
       ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] }),
-      20_000, "YOLO load"
+      60_000, "YOLO load"
     );
     status = "ready";
     return true;
@@ -124,7 +118,7 @@ export async function loadYoloDeep(_device: "webgpu" | "wasm" = "wasm"): Promise
   try {
     deepSession = await withTimeout(
       ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] }),
-      20_000, "deep YOLO load"
+      60_000, "deep YOLO load"
     );
     deepStatus = "ready";
     return true;
