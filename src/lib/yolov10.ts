@@ -45,7 +45,16 @@ async function gpuUsable(): Promise<boolean> {
   const gpu = (self as any).navigator?.gpu;
   if (!gpu) return false;
   try {
-    return !!(await gpu.requestAdapter());
+    const adapter = await gpu.requestAdapter();
+    if (!adapter) return false;
+    // Software rasterisers (SwiftShader, llvmpipe) expose an adapter but ORT's
+    // WebGPU backend fails on them, wasting a 20s timeout before WASM is tried.
+    // Modern Chrome puts the adapter description on .info.
+    const info: any = (adapter as any).info
+      ?? (typeof (adapter as any).requestAdapterInfo === "function" ? await (adapter as any).requestAdapterInfo() : null);
+    const text = [info?.vendor, info?.architecture, info?.device, info?.description].filter(Boolean).join(" ").toLowerCase();
+    if (/swiftshader|llvmpipe|software/i.test(text)) return false;
+    return true;
   } catch {
     return false;
   }
