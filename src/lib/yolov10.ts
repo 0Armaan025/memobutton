@@ -41,24 +41,6 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 /** Probe for a *usable* WebGPU adapter, not just the API object. */
-async function gpuUsable(): Promise<boolean> {
-  const gpu = (self as any).navigator?.gpu;
-  if (!gpu) return false;
-  try {
-    const adapter = await gpu.requestAdapter();
-    if (!adapter) return false;
-    // Software rasterisers (SwiftShader, llvmpipe) expose an adapter but ORT's
-    // WebGPU backend fails on them, wasting a 20s timeout before WASM is tried.
-    // Modern Chrome puts the adapter description on .info.
-    const info: any = (adapter as any).info
-      ?? (typeof (adapter as any).requestAdapterInfo === "function" ? await (adapter as any).requestAdapterInfo() : null);
-    const text = [info?.vendor, info?.architecture, info?.device, info?.description].filter(Boolean).join(" ").toLowerCase();
-    if (/swiftshader|llvmpipe|software/i.test(text)) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 
 export const YOLO_INPUT_SIZE = 640;
@@ -97,26 +79,25 @@ interface TensorLike {
   type?: string;
 }
 
-export async function loadYolo(device: "webgpu" | "wasm" = "webgpu"): Promise<boolean> {
+export async function loadYolo(_device: "webgpu" | "wasm" = "wasm"): Promise<boolean> {
   if (status === "ready") return true;
   status = "loading";
   error = null;
+  // WASM only. WebGPU looks faster on paper but an adapter can exist while ORT
+  // cannot use it (software rasterisers, blocklisted drivers), and the failed
+  // attempt costs 20s before WASM is even tried. On a phone WASM int8 is
+  // ~50-150ms — fast enough that the risk is not worth it.
   try {
-    const executionProviders = device === "webgpu" && await gpuUsable() ? ["webgpu"] : ["wasm"];
-    session = await withTimeout(ort.InferenceSession.create(MODEL_URL, { executionProviders }), 20_000, "YOLO load");
+    session = await withTimeout(
+      ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] }),
+      20_000, "YOLO load"
+    );
     status = "ready";
     return true;
   } catch (err: any) {
-    // WebGPU may be unavailable — retry with WASM
-    try {
-      session = await withTimeout(ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] }), 20_000, "YOLO WASM load");
-      status = "ready";
-      return true;
-    } catch (err2: any) {
-      status = "error";
-      error = err2?.message ?? String(err2);
-      return false;
-    }
+    status = "error";
+    error = err?.message ?? String(err);
+    return false;
   }
 }
 
@@ -129,25 +110,21 @@ export function preloadYolo(): void {
  * Load the deep tier (YOLOv10-small). Only worth it on a device that can spare
  * the extra download; the live loop never waits on it.
  */
-export async function loadYoloDeep(device: "webgpu" | "wasm" = "webgpu"): Promise<boolean> {
+export async function loadYoloDeep(_device: "webgpu" | "wasm" = "wasm"): Promise<boolean> {
   if (deepStatus === "ready") return true;
   deepStatus = "loading";
   deepError = null;
   try {
-    const executionProviders = device === "webgpu" && await gpuUsable() ? ["webgpu"] : ["wasm"];
-    deepSession = await withTimeout(ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders }), 20_000, "deep YOLO load");
+    deepSession = await withTimeout(
+      ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] }),
+      20_000, "deep YOLO load"
+    );
     deepStatus = "ready";
     return true;
   } catch (err: any) {
-    try {
-      deepSession = await withTimeout(ort.InferenceSession.create(DEEP_MODEL_URL, { executionProviders: ["wasm"] }), 20_000, "deep YOLO WASM load");
-      deepStatus = "ready";
-      return true;
-    } catch (err2: any) {
-      deepStatus = "error";
-      deepError = err2?.message ?? String(err2);
-      return false;
-    }
+    deepStatus = "error";
+    deepError = err?.message ?? String(err);
+    return false;
   }
 }
 
